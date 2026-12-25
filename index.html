@@ -54,7 +54,8 @@
       onSnapshot, query, where, addDoc, serverTimestamp
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
     import {
-      getAuth, signInAnonymously, onAuthStateChanged
+      getAuth, signInAnonymously, onAuthStateChanged, linkWithCredential,
+      EmailAuthProvider, sendEmailVerification, reload
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
     const FIREBASE_CONFIG = {
@@ -82,7 +83,8 @@
       window.RewineFirebase = {
         db, auth, collection, doc, setDoc, getDoc, getDocs, updateDoc,
         onSnapshot, query, where, addDoc, serverTimestamp,
-        signInAnonymously, onAuthStateChanged
+        signInAnonymously, onAuthStateChanged, linkWithCredential,
+        EmailAuthProvider, sendEmailVerification, reload
       };
       window.dispatchEvent(new Event("rewine-firebase-ready"));
     }
@@ -354,6 +356,7 @@
 
       const [editUsername, setEditUsername] = useState(localInit.userData?.username || '');
       const [editEmail, setEditEmail] = useState(localInit.userData?.email || '');
+      const [editCountry, setEditCountry] = useState(localInit.userData?.country || '');
       const [editPassword, setEditPassword] = useState('');
       const [showProfilePassword, setShowProfilePassword] = useState(false);
       const [editAvatar, setEditAvatar] = useState(localInit.userData?.avatar || makePresetAvatar(AVATAR_PRESETS[0]));
@@ -378,6 +381,8 @@
           avatar: currentLocal?.uid === uid && currentLocal?.avatar
             ? currentLocal.avatar
             : makePresetAvatar(AVATAR_PRESETS[0]),
+          country: currentLocal?.uid === uid ? (currentLocal.country || '') : '',
+          email: currentLocal?.uid === uid ? (currentLocal.email || '') : '',
           points: currentLocal?.uid === uid ? (currentLocal.points ?? 0) : 0,
           wins: currentLocal?.uid === uid ? (currentLocal.wins ?? 0) : 0,
           losses: currentLocal?.uid === uid ? (currentLocal.losses ?? 0) : 0,
@@ -500,9 +505,23 @@
             const uObj = { uid: firebaseUser.uid };
             setUser(uObj);
             saveLocalState({ user: uObj });
+            // Keep the Firestore verification flag synchronized with Firebase Authentication.
+            if (firebaseUser.email && firebaseUser.emailVerified) {
+              try {
+                await updateDoc(doc(db, 'rewine_users', firebaseUser.uid), {
+                  email: firebaseUser.email.toLowerCase(),
+                  emailVerified: true,
+                  emailVerifiedAt: window.RewineFirebase.serverTimestamp()
+                });
+              } catch (verificationSyncError) {
+                // A profile may not exist yet; it will be saved after profile setup.
+              }
+            }
             const profile = await ensureUserProfile(firebaseUser.uid);
             setEditUsername(profile.username);
             setEditAvatar(profile.avatar);
+            setEditEmail(profile.email || '');
+            setEditCountry(profile.country || '');
 
             try {
               const userRef = doc(db, 'rewine_users', firebaseUser.uid);
@@ -625,6 +644,8 @@
         const profile = await ensureUserProfile(activeUid);
         setEditUsername(profile.username);
         setEditAvatar(profile.avatar);
+        setEditEmail(profile.email || '');
+        setEditCountry(profile.country || '');
         showToast(dbStatus === 'connected' ? 'ডাটাবেজের সাথে সফলভাবে কানেক্টেড!' : 'প্রোফাইল ডাটা সিঙ্ক সম্পন্ন হয়েছে!');
       };
 
@@ -1290,65 +1311,146 @@
         e.preventDefault();
         const activeUid = user?.uid || userData?.uid || `guest_${Date.now().toString(36)}`;
         const nextUsername = editUsername.trim() || userData?.username || `Player_${activeUid.slice(0, 5).toUpperCase()}`;
-        const nextEmail = editEmail.trim() || userData?.email || '';
+        const nextEmail = editEmail.trim().toLowerCase();
+        const nextCountry = editCountry.trim();
         const nextAvatar = editAvatar.trim() || userData?.avatar || makePresetAvatar(AVATAR_PRESETS[0]);
 
-        let nextPasswordHash = userData?.passwordHash || '';
-        if (editPassword.trim()) {
-          if (editPassword.trim().length < 6) {
-            showToast('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে!', 'error');
-            return;
-          }
-          nextPasswordHash = await hashString(editPassword.trim());
+        if (!nextEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+          showToast('সঠিক ইমেইল ঠিকানা লিখুন!', 'error');
+          return;
+        }
+        if (!nextCountry) {
+          showToast('আপনার Country নির্বাচন করুন!', 'error');
+          return;
+        }
+        if (!fbReady || !window.RewineFirebase) {
+          showToast('ইমেইল ভেরিফিকেশনের জন্য Firebase সংযোগ প্রয়োজন।', 'error');
+          return;
         }
 
+        const { db, auth, doc, setDoc, serverTimestamp, collection, query, where, getDocs,
+          linkWithCredential, EmailAuthProvider, sendEmailVerification, reload } = window.RewineFirebase;
+        let firebaseUser = auth.currentUser;
+        if (!firebaseUser) {
+          showToast('আপনার লগইন সেশন পাওয়া যায়নি। পেজ রিফ্রেশ করে আবার চেষ্টা করুন।', 'error');
+          return;
+        }
+
+        // Convert the existing anonymous Firebase account into an email/password account.
+        // This preserves the user's Firebase UID and existing points/game history.
+        try {
+          if (firebaseUser.isAnonymous) {
+            if (!editPassword || editPassword.trim().length < 6) {
+              showToast('ইমেইল অ্যাকাউন্ট তৈরি করতে কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন!', 'error');
+              return;
+            }
+            const credential = EmailAuthProvider.credential(nextEmail, editPassword.trim());
+            const linked = await linkWithCredential(firebaseUser, credential);
+            firebaseUser = linked.user;
+            await sendEmailVerification(firebaseUser);
+            showToast('ভেরিফিকেশন ইমেইল পাঠানো হয়েছে। ইনবক্সের লিংকে ক্লিক করে ইমেইল নিশ্চিত করুন।');
+          } else {
+            await reload(firebaseUser);
+            firebaseUser = auth.currentUser;
+            if ((firebaseUser.email || '').toLowerCase() !== nextEmail) {
+              showToast('এই অ্যাকাউন্টের লগইন ইমেইল আলাদা। ইমেইল পরিবর্তনের জন্য পুনরায় লগইনসহ নিরাপদ পরিবর্তন প্রয়োজন।', 'error');
+              return;
+            }
+            if (!firebaseUser.emailVerified) {
+              await sendEmailVerification(firebaseUser);
+              showToast('ভেরিফিকেশন ইমেইল আবার পাঠানো হয়েছে। ইনবক্স ও Spam ফোল্ডার দেখুন।');
+            }
+          }
+        } catch (authError) {
+          console.error('Email account / verification error:', authError);
+          if (authError.code === 'auth/email-already-in-use') {
+            showToast('এই ইমেইলে আগে থেকেই অ্যাকাউন্ট আছে। সেই অ্যাকাউন্টে লগইন করতে হবে।', 'error');
+          } else if (authError.code === 'auth/weak-password') {
+            showToast('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।', 'error');
+          } else if (authError.code === 'auth/invalid-email') {
+            showToast('ইমেইল ঠিকানাটি সঠিক নয়।', 'error');
+          } else {
+            showToast('ইমেইল ভেরিফিকেশন শুরু করা যায়নি: ' + (authError.message || 'Firebase error'), 'error');
+          }
+          return;
+        }
+
+        const verified = Boolean(firebaseUser.emailVerified);
         const updatedProfile = {
-          ...(userData || { uid: activeUid, points: 0, wins: 0, losses: 0 }),
-          uid: activeUid,
+          ...(userData || { uid: firebaseUser.uid, points: 0, wins: 0, losses: 0 }),
+          uid: firebaseUser.uid,
           username: nextUsername,
           email: nextEmail,
-          hasPassword: Boolean(nextPasswordHash),
-          ...(nextPasswordHash ? { passwordHash: nextPasswordHash } : {}),
+          emailVerified: verified,
+          country: nextCountry,
           avatar: nextAvatar,
           lastActive: Date.now()
         };
 
-        setUserData(updatedProfile);
-        setEditUsername(nextUsername);
-        setEditAvatar(nextAvatar);
-        setEditPassword('');
-        saveLocalState({ user: { uid: activeUid }, userData: updatedProfile });
-
-        let savedToFirestore = false;
-        if (fbReady && window.RewineFirebase) {
-          try {
-            const { db, doc, setDoc, serverTimestamp } = window.RewineFirebase;
-            const ref = doc(db, 'rewine_users', activeUid);
-            await setDoc(ref, {
-              uid: activeUid,
-              username: nextUsername,
-              email: nextEmail,
-              hasPassword: Boolean(nextPasswordHash),
-              ...(nextPasswordHash ? { passwordHash: nextPasswordHash } : {}),
-              avatar: nextAvatar,
-              points: updatedProfile.points ?? 0,
-              wins: updatedProfile.wins ?? 0,
-              losses: updatedProfile.losses ?? 0,
-              lastActive: Date.now(),
-              updatedAt: serverTimestamp()
-            }, { merge: true });
-            savedToFirestore = true;
-            setDbStatus('connected');
-          } catch (err) {
-            console.error('Firestore profile save error:', err);
-            setDbStatus('local');
+        try {
+          const emailCheck = await getDocs(query(collection(db, 'rewine_users'), where('email', '==', nextEmail)));
+          const duplicate = emailCheck.docs.find(item => item.id !== firebaseUser.uid);
+          if (duplicate) {
+            showToast('এই ইমেইলটি অন্য একটি প্রোফাইলে ব্যবহার করা হয়েছে!', 'error');
+            return;
           }
-        }
+          await setDoc(doc(db, 'rewine_users', firebaseUser.uid), {
+            uid: firebaseUser.uid,
+            username: nextUsername,
+            email: nextEmail,
+            emailVerified: verified,
+            country: nextCountry,
+            avatar: nextAvatar,
+            points: updatedProfile.points ?? 0,
+            wins: updatedProfile.wins ?? 0,
+            losses: updatedProfile.losses ?? 0,
+            lastActive: Date.now(),
+            updatedAt: serverTimestamp()
+          }, { merge: true });
 
-        if (savedToFirestore) {
-          showToast('নাম ও প্রোফাইল ছবি সফলভাবে Firestore ডাটাবেজে সেভ হয়েছে!');
-        } else {
-          showToast('ডাটাবেজে সেভ হয়নি (শুধু এই ডিভাইসে সেভ হয়েছে)। ইন্টারনেট বা Firestore rules চেক করুন।', 'error');
+          setUser({ uid: firebaseUser.uid });
+          setUserData(updatedProfile);
+          setEditUsername(nextUsername);
+          setEditEmail(nextEmail);
+          setEditCountry(nextCountry);
+          setEditAvatar(nextAvatar);
+          setEditPassword('');
+          saveLocalState({ user: { uid: firebaseUser.uid }, userData: updatedProfile });
+          setDbStatus('connected');
+          if (verified) {
+            showToast('প্রোফাইল সেভ হয়েছে এবং ইমেইল ভেরিফাইড!');
+          } else {
+            showToast('প্রোফাইল সেভ হয়েছে, তবে ইমেইল ভেরিফিকেশন বাকি। ইমেইলের লিংকে ক্লিক করুন।');
+          }
+        } catch (err) {
+          console.error('Firestore profile save error:', err);
+          setDbStatus('local');
+          showToast('প্রোফাইল ডাটাবেজে সেভ হয়নি। Firestore rules পরীক্ষা করুন।', 'error');
+        }
+      };
+
+      const handleCheckEmailVerification = async () => {
+        try {
+          const { auth, reload } = window.RewineFirebase;
+          if (!auth.currentUser) return;
+          await reload(auth.currentUser);
+          const current = auth.currentUser;
+          if (!current.emailVerified) {
+            showToast('এখনও ভেরিফাই হয়নি। ইমেইলের Verification link-এ ক্লিক করুন।', 'error');
+            return;
+          }
+          await window.RewineFirebase.setDoc(
+            window.RewineFirebase.doc(window.RewineFirebase.db, 'rewine_users', current.uid),
+            { email: current.email.toLowerCase(), emailVerified: true, emailVerifiedAt: window.RewineFirebase.serverTimestamp() },
+            { merge: true }
+          );
+          const next = { ...(userData || {}), uid: current.uid, email: current.email.toLowerCase(), emailVerified: true };
+          setUserData(next);
+          saveLocalState({ userData: next });
+          showToast('আপনার ইমেইল সফলভাবে ভেরিফাই হয়েছে!');
+        } catch (err) {
+          console.error('Verification check failed:', err);
+          showToast('ভেরিফিকেশন স্ট্যাটাস চেক করা যায়নি।', 'error');
         }
       };
 
@@ -2163,7 +2265,7 @@
 
                 <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8">
                   <h2 className="text-xl font-black text-white mb-2">প্রোফাইল সেটিংস</h2>
-                  <p className="text-xs text-slate-400 mb-6">Wallet request email alerts are sent to the site owner after Firebase Trigger Email is configured.</p>
+                  <p className="text-xs text-slate-400 mb-6">আপনার Country, Username, Profile Photo এবং Email একই Firebase UID-এর অধীনে সংরক্ষিত হবে। Email দিয়ে Admin database-এ ইউজার খুঁজে পাবেন।</p>
                   <form onSubmit={handleProfileSave} className="space-y-6">
                     <div className="flex flex-col items-center gap-4">
                       <img
@@ -2194,6 +2296,18 @@
                     </div>
 
                     <div>
+                      <label className="block text-xs font-bold text-slate-400 mb-1.5">দেশ (Country)</label>
+                      <input
+                        type="text"
+                        value={editCountry}
+                        onChange={(e) => setEditCountry(e.target.value)}
+                        placeholder="যেমন: Bangladesh / Saudi Arabia"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold"
+                        required
+                      />
+                    </div>
+
+                    <div>
                       <label className="block text-xs font-bold text-slate-400 mb-1.5">ইউজারনেম (Username)</label>
                       <input
                         type="text"
@@ -2215,16 +2329,27 @@
                       />
                     </div>
 
+                    <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-4 space-y-2">
+                      <p className="text-sm font-bold text-white">ইমেইল ভেরিফিকেশন</p>
+                      <p className="text-xs text-slate-400">প্রোফাইল সেভ করলে Firebase আপনার ইমেইলে একটি verification link পাঠাবে। লিংকে ক্লিক করার পর এখানে এসে নিচের বাটনে চাপ দিন।</p>
+                      <p className={`text-xs font-bold ${userData?.emailVerified ? 'text-emerald-400' : 'text-amber-300'}`}>
+                        {userData?.emailVerified ? '✓ Email verified' : '● Email verification pending'}
+                      </p>
+                      <button type="button" onClick={handleCheckEmailVerification} className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold">
+                        ভেরিফিকেশন স্ট্যাটাস চেক করুন
+                      </button>
+                    </div>
+
                     <div>
                       <label className="block text-xs font-bold text-slate-400 mb-1.5">
-                        পাসওয়ার্ড (Password) {userData?.hasPassword ? '• সেট করা আছে' : ''}
+                        পাসওয়ার্ড (Password)
                       </label>
                       <div className="relative">
                         <input
                           type={showProfilePassword ? 'text' : 'password'}
                           value={editPassword}
                           onChange={(e) => setEditPassword(e.target.value)}
-                          placeholder={userData?.hasPassword ? 'নতুন পাসওয়ার্ড লিখুন (পরিবর্তন করতে)' : 'কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন'}
+                          placeholder={'নতুন ইমেইল অ্যাকাউন্টের জন্য কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন'}
                           className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 pr-16 text-white font-bold focus:outline-none focus:border-emerald-500"
                         />
                         <button
@@ -2325,7 +2450,7 @@
                     <h3 className="text-lg font-bold text-white">ডাটাবেজ ইউজার পয়েন্ট কন্ট্রোল ({allUsers.length} জন)</h3>
                     <input
                       type="text"
-                      placeholder="ইউজারনেম খুঁজুন..."
+                      placeholder="Email / Username / Country / UID খুঁজুন..."
                       value={adminSearch}
                       onChange={(e) => setAdminSearch(e.target.value)}
                       className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white"
@@ -2333,11 +2458,13 @@
                   </div>
                   <div className="space-y-3">
                     {allUsers
-                      .filter(u => u.username?.toLowerCase().includes(adminSearch.toLowerCase()))
+                      .filter(u => [u.username, u.email, u.country, u.uid].some(value => String(value || '').toLowerCase().includes(adminSearch.toLowerCase())))
                       .map((u) => (
                         <div key={u.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950 border border-slate-800 p-4 rounded-2xl">
                           <div>
                             <p className="font-bold text-sm text-white">{u.username}</p>
+                            <p className="text-xs text-slate-400 break-all">Email: {u.email || 'Not set'} • Country: {u.country || 'Not set'}</p>
+                            <p className="text-[10px] text-slate-500 break-all">UID: {u.uid || u.id}</p>
                             <p className="text-xs text-slate-400">পয়েন্ট: <span className="text-emerald-400 font-bold">{u.points} PTS</span></p>
                           </div>
                           <div className="flex items-center gap-2">
