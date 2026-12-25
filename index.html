@@ -1,559 +1,512 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="bn">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Rwein - Real Video & Audio Downloader | Rwein Soft Tech</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Outfit:wght@500;700;800&display=swap" rel="stylesheet">
-    
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        navy: { 950: '#030712', 900: '#0F172A', 800: '#1E293B', 700: '#1E3A8A' },
-                        rwein: { blue: '#2563EB', cyan: '#06B6D4', neon: '#38BDF8', accent: '#3B82F6' }
-                    },
-                    fontFamily: { sans: ['Inter', 'sans-serif'], display: ['Outfit', 'sans-serif'] }
-                }
-            }
-        }
-    </script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rewine Chess Arena</title>
+  <style>
+    #google_translate_element { display:none !important; }
+    .goog-te-banner-frame, .goog-te-gadget, .goog-logo-link { display:none !important; }
+    body { top:0 !important; }
+  </style>
+  <script>
+    function googleTranslateElementInit() {
+      if (window.google && google.translate) {
+        new google.translate.TranslateElement({
+          pageLanguage: 'bn',
+          includedLanguages: 'bn,en',
+          autoDisplay: false
+        }, 'google_translate_element');
+      }
+    }
+    window.setRewineLanguage = function(language) {
+      var select = document.querySelector('.goog-te-combo');
+      if (!select) {
+        alert('Language service is still loading. Please try again in a moment.');
+        return;
+      }
+      select.value = language;
+      select.dispatchEvent(new Event('change'));
+    };
+  </script>
+  <script src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit" async></script>
 
-    <style>
-        body {
-            background: radial-gradient(circle at 50% 0%, #1e3a8a 0%, #0f172a 60%, #030712 100%);
-            min-height: 100vh;
-            color: #f8fafc;
-        }
-        .glass-card {
-            background: rgba(15, 23, 42, 0.75);
-            backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
-            border: 1px solid rgba(56, 189, 248, 0.2);
-        }
-        .gradient-text {
-            background: linear-gradient(135deg, #38BDF8 0%, #2563EB 50%, #818CF8 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-        }
-        .gradient-btn {
-            background: linear-gradient(135deg, #2563EB 0%, #06B6D4 100%);
-            box-shadow: 0 4px 20px rgba(6, 182, 212, 0.35);
-        }
-        .gradient-btn:hover {
-            background: linear-gradient(135deg, #1D4ED8 0%, #0891B2 100%);
-            box-shadow: 0 6px 25px rgba(56, 189, 248, 0.5);
-        }
-    </style>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    body {
+      background-color: #070B14;
+      color: #f1f5f9;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+  </style>
 </head>
-<body class="flex flex-col min-h-screen justify-between selection:bg-rwein-neon selection:text-navy-950">
+<body>
+  <div id="google_translate_element"></div>
+  <div id="root"></div>
 
-    <!-- Header -->
-    <header class="z-20 border-b border-white/10 glass-card sticky top-0">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between">
-            <div class="flex items-center space-x-3">
-                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-rwein-blue to-rwein-cyan flex items-center justify-center shadow-lg shadow-rwein-cyan/20">
-                    <i class="fa-solid fa-cloud-arrow-down text-xl text-white"></i>
-                </div>
-                <div>
-                    <h1 class="text-2xl font-black font-display gradient-text tracking-wide">RWEIN</h1>
-                    <p class="text-[10px] text-sky-300 font-semibold uppercase tracking-wider">Created by Rwein Soft Tech</p>
-                </div>
-            </div>
+  <script type="module">
+    import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import {
+      getFirestore, collection, doc, setDoc, getDoc, getDocs, updateDoc,
+      onSnapshot, query, where, addDoc, serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+    import {
+      getAuth, signInAnonymously, onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
-            <div class="flex items-center space-x-3">
-                <button onclick="openApiModal()" class="px-3 py-1.5 rounded-lg bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs font-semibold hover:bg-sky-500/20 transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-gear text-sm"></i>
-                    <span class="hidden sm:inline">API Settings</span>
-                </button>
-                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                    <span class="w-2 h-2 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span> Ready
-                </span>
-            </div>
-        </div>
-    </header>
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyD8_07P9MhKM28O6uf-dCNrm-Gn739ID4Y",
+      authDomain: "my-app-78639.firebaseapp.com",
+      databaseURL: "https://my-app-78639-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "my-app-78639",
+      storageBucket: "my-app-78639.firebasestorage.app",
+      messagingSenderId: "465201338318",
+      appId: "1:465201338318:web:23206209728d475e883d9f",
+      measurementId: "G-QQY2W5BS8W"
+    };
 
-    <!-- Main Container -->
-    <main class="max-w-5xl mx-auto px-4 py-8 sm:py-10 flex-grow w-full space-y-8">
+    let app, db, auth;
+    try {
+      app = !getApps().length ? initializeApp(FIREBASE_CONFIG) : getApps()[0];
+      db = getFirestore(app);
+      auth = getAuth(app);
+    } catch (error) {
+      console.error("Firebase initialization failed:", error);
+      window.RewineFirebaseInitError = error;
+    }
 
-        <div class="text-center space-y-2">
-            <h2 class="text-3xl sm:text-5xl font-extrabold font-display tracking-tight text-white">
-                Universal <span class="gradient-text">Video & Audio</span> Downloader
-            </h2>
-            <p class="text-slate-300 text-xs sm:text-sm max-w-2xl mx-auto font-light">
-                Paste a direct MP4/MP3 link or a YouTube/Facebook/TikTok/Instagram link (requires active Cobalt API endpoint).
-            </p>
-        </div>
+    if (app && db && auth) {
+      window.RewineFirebase = {
+        db, auth, collection, doc, setDoc, getDoc, getDocs, updateDoc,
+        onSnapshot, query, where, addDoc, serverTimestamp,
+        signInAnonymously, onAuthStateChanged
+      };
+      window.dispatchEvent(new Event("rewine-firebase-ready"));
+    }
+  </script>
 
-        <div class="glass-card rounded-2xl p-4 sm:p-7 shadow-2xl space-y-6">
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
 
-            <!-- Platform Selector -->
-            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 p-1.5 bg-navy-950/80 rounded-xl border border-white/5">
-                <button onclick="selectPlatform('youtube')" id="tab-youtube" class="platform-tab px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 bg-rwein-blue text-white transition">
-                    <i class="fa-brands fa-youtube text-red-400"></i> YouTube
-                </button>
-                <button onclick="selectPlatform('facebook')" id="tab-facebook" class="platform-tab px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 text-slate-400 hover:text-white transition">
-                    <i class="fa-brands fa-facebook text-blue-400"></i> Facebook
-                </button>
-                <button onclick="selectPlatform('instagram')" id="tab-instagram" class="platform-tab px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 text-slate-400 hover:text-white transition">
-                    <i class="fa-brands fa-instagram text-pink-400"></i> Instagram
-                </button>
-                <button onclick="selectPlatform('tiktok')" id="tab-tiktok" class="platform-tab px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 text-slate-400 hover:text-white transition">
-                    <i class="fa-brands fa-tiktok text-teal-400"></i> TikTok
-                </button>
-                <button onclick="selectPlatform('direct')" id="tab-direct" class="platform-tab col-span-2 sm:col-span-1 px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 text-slate-400 hover:text-white transition">
-                    <i class="fa-solid fa-link text-sky-400"></i> Direct Link
-                </button>
-            </div>
+    const ADMIN_PIN_HASH = "158a323a7ba44870f23d96f1516dd70aa48e9a72db4ebb026b0a89e212a208ab";
+    const WITHDRAW_FEE_PERCENT = 18;
+    const RECEIVER_NUMBERS = {
+      bKash: "01700-000000",
+      Nagad: "01800-000000",
+      Rocket: "01900-000000",
+      "Binance / RedotPay": "UID: 884920145"
+    };
 
-            <!-- Quality Selector (Before Fetch so API receives exact quality) -->
-            <div>
-                <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                    <i class="fa-solid fa-sliders text-rwein-cyan mr-1.5"></i> Select Quality / Format:
-                </label>
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="resolutionGrid"></div>
-            </div>
+    const AVATAR_PRESETS = [
+      { id: "king", label: "King", bg: "#065f46", fg: "#fde68a", symbol: "♔" },
+      { id: "queen", label: "Queen", bg: "#1e3a8a", fg: "#bae6fd", symbol: "♕" },
+      { id: "knight", label: "Knight", bg: "#7c2d12", fg: "#fed7aa", symbol: "♘" },
+      { id: "rook", label: "Rook", bg: "#312e81", fg: "#ddd6fe", symbol: "♖" }
+    ];
 
-            <!-- Input Bar -->
-            <form onsubmit="handleFetch(event)" class="space-y-3">
-                <div class="relative flex items-center">
-                    <div class="absolute left-4 text-sky-400 pointer-events-none">
-                        <i class="fa-solid fa-link text-lg"></i>
-                    </div>
-                    <input type="url" id="videoUrl" placeholder="Paste YouTube, FB, IG, TikTok or direct .mp4/.mp3 URL..."
-                        class="w-full pl-12 pr-24 py-4 rounded-xl bg-navy-950/90 border border-sky-500/30 text-white placeholder-slate-400 focus:outline-none focus:border-rwein-cyan text-xs sm:text-sm transition font-mono" required>
-                    <button type="button" onclick="pasteClipboardLink()" class="absolute right-3 px-2.5 py-1.5 rounded-lg bg-sky-500/20 text-sky-300 text-xs font-semibold hover:bg-sky-500/30 transition">
-                        <i class="fa-regular fa-clipboard mr-1"></i> PASTE
-                    </button>
-                </div>
+    const makePresetAvatar = (preset) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" rx="20" fill="${preset.bg}"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-size="44" fill="${preset.fg}">${preset.symbol}</text></svg>`;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    };
 
-                <div class="flex flex-col sm:flex-row gap-3">
-                    <button type="submit" id="fetchBtn" class="flex-1 gradient-btn py-3.5 rounded-xl text-white font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition active:scale-95">
-                        <i class="fa-solid fa-bolt"></i>
-                        <span>Fetch Video Stream</span>
-                    </button>
-                    <button type="button" onclick="loadSampleDemo()" class="px-5 py-3.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-700 text-xs font-bold transition flex items-center justify-center gap-2">
-                        <i class="fa-solid fa-vial text-rwein-cyan"></i>
-                        <span>Test Direct MP4</span>
-                    </button>
-                </div>
-            </form>
+    const PIECE_IMAGES = {
+      wP: "https://upload.wikimedia.org/wikipedia/commons/4/45/Chess_plt45.svg",
+      wR: "https://upload.wikimedia.org/wikipedia/commons/7/72/Chess_rlt45.svg",
+      wN: "https://upload.wikimedia.org/wikipedia/commons/7/70/Chess_nlt45.svg",
+      wB: "https://upload.wikimedia.org/wikipedia/commons/b/b1/Chess_blt45.svg",
+      wQ: "https://upload.wikimedia.org/wikipedia/commons/1/15/Chess_qlt45.svg",
+      wK: "https://upload.wikimedia.org/wikipedia/commons/4/42/Chess_klt45.svg",
+      bP: "https://upload.wikimedia.org/wikipedia/commons/c/c7/Chess_pdt45.svg",
+      bR: "https://upload.wikimedia.org/wikipedia/commons/f/ff/Chess_rdt45.svg",
+      bN: "https://upload.wikimedia.org/wikipedia/commons/e/ef/Chess_ndt45.svg",
+      bB: "https://upload.wikimedia.org/wikipedia/commons/9/98/Chess_bdt45.svg",
+      bQ: "https://upload.wikimedia.org/wikipedia/commons/4/47/Chess_qdt45.svg",
+      bK: "https://upload.wikimedia.org/wikipedia/commons/f/f0/Chess_kdt45.svg"
+    };
 
-            <!-- Error Alert Box -->
-            <div id="errorBox" class="hidden p-4 rounded-xl bg-red-500/10 border border-red-500/40 text-red-200 text-xs space-y-2">
-                <div class="font-bold flex items-center gap-2 text-red-400">
-                    <i class="fa-solid fa-circle-exclamation"></i>
-                    <span id="errorTitle">Extraction Failed</span>
-                </div>
-                <p id="errorDesc" class="leading-relaxed"></p>
-                <div class="pt-1 flex flex-wrap gap-2">
-                    <button onclick="openApiModal()" class="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-white font-semibold">
-                        Change API Endpoint
-                    </button>
-                </div>
-            </div>
+    function ChessPieceSVG({ piece, className = "w-9 h-9" }) {
+      if (!piece || !PIECE_IMAGES[piece]) return null;
+      return (
+        <img
+          src={PIECE_IMAGES[piece]}
+          alt={piece}
+          draggable={false}
+          className={`${className} select-none pointer-events-none object-contain drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)]`}
+        />
+      );
+    }
 
-            <!-- Loading State -->
-            <div id="loader" class="hidden py-8 text-center space-y-3">
-                <div class="inline-block w-12 h-12 rounded-full border-4 border-sky-500/20 border-t-rwein-cyan animate-spin"></div>
-                <p class="text-xs font-semibold text-sky-300 animate-pulse">Connecting to extraction server...</p>
-            </div>
+    const PIECE_VALUES = { P: 10, N: 30, B: 30, R: 50, Q: 90, K: 900 };
 
-            <!-- Result Box -->
-            <div id="resultBox" class="hidden space-y-5 pt-4 border-t border-white/10">
-                <div class="grid grid-cols-1 md:grid-cols-12 gap-4 bg-navy-950/70 p-4 rounded-xl border border-white/10">
-                    <div class="md:col-span-6 space-y-2">
-                        <div class="relative rounded-lg overflow-hidden bg-black aspect-video flex items-center justify-center">
-                            <video id="videoPlayer" controls class="w-full h-full object-contain"></video>
-                            <audio id="audioPlayer" controls class="hidden w-full p-4"></audio>
-                        </div>
-                    </div>
+    const INITIAL_BOARD = [
+      ['bR', 'bN', 'bB', 'bQ', 'bK', 'bB', 'bN', 'bR'],
+      ['bP', 'bP', 'bP', 'bP', 'bP', 'bP', 'bP', 'bP'],
+      [null, null, null, null, null, null, null, null],
+      [null, null, null, null, null, null, null, null],
+      [null, null, null, null, null, null, null, null],
+      [null, null, null, null, null, null, null, null],
+      ['wP', 'wP', 'wP', 'wP', 'wP', 'wP', 'wP', 'wP'],
+      ['wR', 'wN', 'wB', 'wQ', 'wK', 'wB', 'wN', 'wR']
+    ];
 
-                    <div class="md:col-span-6 flex flex-col justify-between space-y-3">
-                        <div>
-                            <div class="flex items-center gap-2 mb-2">
-                                <span id="platformBadge" class="px-2 py-0.5 text-[10px] font-extrabold uppercase rounded bg-sky-500/20 text-sky-300 border border-sky-500/30">READY</span>
-                                <span id="sourceBadge" class="px-2 py-0.5 text-[10px] font-mono rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Stream Found</span>
-                            </div>
-                            <h3 id="videoTitle" class="text-white font-bold text-sm sm:text-base line-clamp-2">Media Ready</h3>
-                        </div>
+    const cloneBoard = (board) => board.map(row => [...row]);
+    const isInside = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
 
-                        <div class="p-2.5 bg-slate-900/90 rounded-lg border border-white/5 space-y-1">
-                            <span class="text-[10px] text-slate-400 uppercase font-bold">Download URL:</span>
-                            <p id="directStreamUrlText" class="text-[11px] font-mono text-rwein-cyan truncate select-all"></p>
-                        </div>
-                    </div>
-                </div>
+    const getPseudoMoves = (board, r, c) => {
+      const piece = board[r][c];
+      if (!piece) return [];
+      const color = piece[0];
+      const type = piece[1];
+      const moves = [];
 
-                <div class="space-y-3">
-                    <button onclick="triggerDirectDownload()" id="dlBtn" class="w-full gradient-btn py-4 rounded-xl text-white font-extrabold text-sm sm:text-base uppercase tracking-wider flex items-center justify-center gap-3 transition">
-                        <i class="fa-solid fa-download text-lg"></i>
-                        <span>Save To Phone / Computer</span>
-                    </button>
-                    <a id="fallbackAnchor" target="_blank" rel="noopener noreferrer" class="text-center block text-xs text-sky-400 underline hover:text-sky-300">
-                        Open Direct Link in New Tab (If automatic download is blocked)
-                    </a>
-                </div>
+      const addIfValid = (nr, nc) => {
+        if (!isInside(nr, nc)) return false;
+        const target = board[nr][nc];
+        if (!target) {
+          moves.push([nr, nc]);
+          return true;
+        } else if (target[0] !== color) {
+          moves.push([nr, nc]);
+          return false;
+        }
+        return false;
+      };
 
-                <!-- Progress -->
-                <div id="progressSection" class="hidden space-y-2 bg-navy-950/90 p-4 rounded-xl border border-rwein-cyan/30">
-                    <div class="flex justify-between items-center text-xs font-semibold">
-                        <span class="text-sky-300" id="progressStatus">Downloading...</span>
-                        <span class="font-mono text-white" id="progressPercent">0%</span>
-                    </div>
-                    <div class="w-full bg-slate-800 rounded-full h-2.5 overflow-hidden">
-                        <div id="progressBar" class="bg-gradient-to-r from-rwein-blue to-rwein-cyan h-full rounded-full w-0 transition-all"></div>
-                    </div>
-                    <div class="text-[11px] text-slate-400 font-mono" id="transferredSize">0 MB</div>
-                </div>
-            </div>
-        </div>
+      if (type === 'P') {
+        const dir = color === 'w' ? -1 : 1;
+        const startRow = color === 'w' ? 6 : 1;
+        if (isInside(r + dir, c) && !board[r + dir][c]) {
+          moves.push([r + dir, c]);
+          if (r === startRow && !board[r + 2 * dir][c]) {
+            moves.push([r + 2 * dir, c]);
+          }
+        }
+        [-1, 1].forEach(dc => {
+          if (isInside(r + dir, c + dc)) {
+            const target = board[r + dir][c + dc];
+            if (target && target[0] !== color) moves.push([r + dir, c + dc]);
+          }
+        });
+      } else if (type === 'N') {
+        [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]].forEach(([dr, dc]) => {
+          addIfValid(r + dr, c + dc);
+        });
+      } else if (type === 'K') {
+        [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]].forEach(([dr, dc]) => {
+          addIfValid(r + dr, c + dc);
+        });
+      } else {
+        const dirs = [];
+        if (type === 'R' || type === 'Q') dirs.push([-1, 0], [1, 0], [0, -1], [0, 1]);
+        if (type === 'B' || type === 'Q') dirs.push([-1, -1], [-1, 1], [1, -1], [1, 1]);
+        dirs.forEach(([dr, dc]) => {
+          let nr = r + dr, nc = c + dc;
+          while (addIfValid(nr, nc)) {
+            nr += dr;
+            nc += dc;
+          }
+        });
+      }
+      return moves;
+    };
 
-        <!-- History -->
-        <div class="glass-card rounded-2xl p-5 border border-white/10 space-y-3">
-            <div class="flex items-center justify-between">
-                <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                    <i class="fa-solid fa-clock-rotate-left text-rwein-cyan"></i> Download History
-                </h3>
-                <button onclick="clearHistory()" class="text-xs text-slate-400 hover:text-red-400">Clear</button>
-            </div>
-            <div id="historyList" class="space-y-2 text-xs font-mono"></div>
-        </div>
-    </main>
+    const isKingInCheck = (board, color) => {
+      let kr = -1, kc = -1;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (board[r][c] === `${color}K`) {
+            kr = r; kc = c; break;
+          }
+        }
+      }
+      if (kr === -1) return true;
+      const oppColor = color === 'w' ? 'b' : 'w';
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (board[r][c] && board[r][c][0] === oppColor) {
+            const moves = getPseudoMoves(board, r, c);
+            if (moves.some(([mr, mc]) => mr === kr && mc === kc)) return true;
+          }
+        }
+      }
+      return false;
+    };
 
-    <!-- API Modal -->
-    <div id="apiModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-        <div class="glass-card max-w-lg w-full rounded-2xl p-6 border border-sky-500/30 space-y-4">
-            <div class="flex justify-between items-center">
-                <h3 class="text-base font-bold text-white">Extraction API Settings</h3>
-                <button onclick="closeApiModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
-            </div>
-            <p class="text-xs text-slate-300 leading-relaxed">
-                Social media sites (YouTube/FB/IG/TikTok) require a backend <strong class="text-sky-300">Cobalt API v10+</strong> server. If the default endpoint blocks your browser, host your own Cobalt instance or paste a working instance URL here.
-            </p>
-            <div class="space-y-2">
-                <label class="block text-xs font-bold text-slate-300">API Endpoint URL:</label>
-                <input type="url" id="cobaltEndpoint" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-rwein-cyan font-mono">
-            </div>
-            <div class="flex justify-end gap-2">
-                <button onclick="saveApiSettings()" class="gradient-btn px-4 py-2 rounded-lg text-xs font-bold text-white">Save</button>
-            </div>
-        </div>
-    </div>
+    const applyMoveToBoard = (board, from, to) => {
+      const next = cloneBoard(board);
+      const piece = next[from[0]][from[1]];
+      next[from[0]][from[1]] = null;
+      if (piece === 'wP' && to[0] === 0) next[to[0]][to[1]] = 'wQ';
+      else if (piece === 'bP' && to[0] === 7) next[to[0]][to[1]] = 'bQ';
+      else next[to[0]][to[1]] = piece;
+      return next;
+    };
 
-    <!-- Toast -->
-    <div id="toast" class="fixed bottom-5 right-5 z-50 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none">
-        <div class="glass-card bg-navy-900 border-rwein-cyan text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border">
-            <i id="toastIcon" class="fa-solid fa-circle-check text-rwein-cyan"></i>
-            <span id="toastMsg" class="text-xs font-semibold">Notification</span>
-        </div>
-    </div>
+    const getLegalMoves = (board, r, c) => {
+      const piece = board[r][c];
+      if (!piece) return [];
+      const color = piece[0];
+      return getPseudoMoves(board, r, c).filter(([tr, tc]) => {
+        const simulated = applyMoveToBoard(board, [r, c], [tr, tc]);
+        return !isKingInCheck(simulated, color);
+      });
+    };
 
-    <script>
-        const DEFAULT_API = "https://api.cobalt.tools/";
-        const resolutions = [
-            { id: '2160', label: '4K Ultra HD', spec: '2160p', ext: 'MP4', type: 'video', badge: '4K' },
-            { id: '1440', label: '2K QHD', spec: '1440p', ext: 'MP4', type: 'video', badge: '2K' },
-            { id: '1080', label: '1080p Full HD', spec: '1080p', ext: 'MP4', type: 'video', badge: 'HD' },
-            { id: '720', label: '720p HD', spec: '720p', ext: 'MP4', type: 'video', badge: 'FAST' },
-            { id: '480', label: '480p SD', spec: '480p', ext: 'MP4', type: 'video', badge: 'SD' },
-            { id: '360', label: '360p Lite', spec: '360p', ext: 'MP4', type: 'video', badge: 'LITE' },
-            { id: 'mp3', label: 'MP3 Audio', spec: 'Audio', ext: 'MP3', type: 'audio', badge: 'MP3' },
-            { id: 'max', label: 'Best Available', spec: 'Max', ext: 'MP4', type: 'video', badge: 'AUTO' }
-        ];
+    const getAllLegalMovesForColor = (board, color) => {
+      const all = [];
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (board[r][c] && board[r][c][0] === color) {
+            getLegalMoves(board, r, c).forEach(to => all.push({ from: [r, c], to }));
+          }
+        }
+      }
+      return all;
+    };
 
-        let selectedResId = '1080';
-        let currentPlatform = 'youtube';
-        let currentStreamUrl = '';
-        let activeMediaTitle = 'rwein_video';
-        let isProcessing = false;
+    const chooseAIMove = (board, aiColor) => {
+      const allMoves = getAllLegalMovesForColor(board, aiColor);
+      if (allMoves.length === 0) return null;
+      let bestScore = -99999;
+      let bestMoves = [];
+      allMoves.forEach(move => {
+        const target = board[move.to[0]][move.to[1]];
+        let score = Math.random() * 4;
+        if (target) score += PIECE_VALUES[target[1]] * 10;
+        const nextBoard = applyMoveToBoard(board, move.from, move.to);
+        const oppColor = aiColor === 'w' ? 'b' : 'w';
+        if (isKingInCheck(nextBoard, oppColor)) score += 25;
+        if (score > bestScore) {
+          bestScore = score;
+          bestMoves = [move];
+        } else if (Math.abs(score - bestScore) < 0.5) {
+          bestMoves.push(move);
+        }
+      });
+      return bestMoves[Math.floor(Math.random() * bestMoves.length)];
+    };
 
-        window.addEventListener('DOMContentLoaded', () => {
-            renderResolutions();
-            loadHistory();
-            document.getElementById('cobaltEndpoint').value = localStorage.getItem('rwein_cobalt_url') || DEFAULT_API;
+    const loadLocalState = () => {
+      try {
+        return JSON.parse(localStorage.getItem('rewine_local_state_v1') || '{}');
+      } catch {
+        return {};
+      }
+    };
+
+    const saveLocalState = (partial) => {
+      try {
+        const current = loadLocalState();
+        localStorage.setItem('rewine_local_state_v1', JSON.stringify({ ...current, ...partial }));
+      } catch {}
+    };
+
+    function RewineApp() {
+      const localInit = loadLocalState();
+
+      const [fbReady, setFbReady] = useState(Boolean(window.RewineFirebase));
+      const [dbStatus, setDbStatus] = useState('connecting');
+      const [language, setLanguage] = useState('bn');
+      const [user, setUser] = useState(localInit.user || null);
+      const [userData, setUserData] = useState(localInit.userData || null);
+      const [activeTab, setActiveTab] = useState('lobby');
+
+      const [accountMode, setAccountMode] = useState('real');
+      const [demoPoints, setDemoPoints] = useState(50);
+      const [onlineCount, setOnlineCount] = useState(1);
+
+      const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
+      const [showAdminPinModal, setShowAdminPinModal] = useState(false);
+      const [adminPinInput, setAdminPinInput] = useState('');
+      const [logoClickCount, setLogoClickCount] = useState(0);
+
+      const [homeBoard, setHomeBoard] = useState(INITIAL_BOARD);
+      const [homeTurn, setHomeTurn] = useState('w');
+      const [homeSelected, setHomeSelected] = useState(null);
+      const [homeValidMoves, setHomeValidMoves] = useState([]);
+      const [homeStatus, setHomeStatus] = useState('সাদা গুটির চাল — বোর্ডে ক্লিক করে খেলুন');
+
+      const [wager, setWager] = useState(5);
+      const [isSearching, setIsSearching] = useState(false);
+      const [searchTimer, setSearchTimer] = useState(0);
+      const [currentMatch, setCurrentMatch] = useState(null);
+      const [selectedSquare, setSelectedSquare] = useState(null);
+      const [validMoves, setValidMoves] = useState([]);
+      const [whiteTime, setWhiteTime] = useState(300);
+      const [blackTime, setBlackTime] = useState(300);
+      const [gameResultModal, setGameResultModal] = useState(null);
+
+      const [txType, setTxType] = useState('add');
+      const [txAmount, setTxAmount] = useState(100);
+      const [paymentMethod, setPaymentMethod] = useState('bKash');
+      const [accountNumber, setAccountNumber] = useState('');
+      const [trxId, setTrxId] = useState('');
+      const [userTransactions, setUserTransactions] = useState(localInit.userTransactions || []);
+      const [matchHistory, setMatchHistory] = useState(localInit.matchHistory || []);
+
+      const [allUsers, setAllUsers] = useState([]);
+      const [allTransactions, setAllTransactions] = useState([]);
+      const [adminSearch, setAdminSearch] = useState('');
+      const [editingPoints, setEditingPoints] = useState({});
+
+      const [editUsername, setEditUsername] = useState(localInit.userData?.username || '');
+      const [editEmail, setEditEmail] = useState(localInit.userData?.email || '');
+      const [editPassword, setEditPassword] = useState('');
+      const [showProfilePassword, setShowProfilePassword] = useState(false);
+      const [editAvatar, setEditAvatar] = useState(localInit.userData?.avatar || makePresetAvatar(AVATAR_PRESETS[0]));
+      const [connectInput, setConnectInput] = useState('');
+      const [toast, setToast] = useState(null);
+
+      const userDataRef = useRef(userData);
+      userDataRef.current = userData;
+
+      const showToast = (msg, type = 'success') => {
+        setToast({ msg, type });
+        setTimeout(() => setToast(null), 3500);
+      };
+
+      const ensureUserProfile = async (uid) => {
+        const currentLocal = loadLocalState().userData;
+        const fallbackProfile = {
+          uid,
+          username: currentLocal?.uid === uid && currentLocal?.username
+            ? currentLocal.username
+            : `Player_${uid.slice(0, 5).toUpperCase()}`,
+          avatar: currentLocal?.uid === uid && currentLocal?.avatar
+            ? currentLocal.avatar
+            : makePresetAvatar(AVATAR_PRESETS[0]),
+          points: currentLocal?.uid === uid ? (currentLocal.points ?? 0) : 0,
+          wins: currentLocal?.uid === uid ? (currentLocal.wins ?? 0) : 0,
+          losses: currentLocal?.uid === uid ? (currentLocal.losses ?? 0) : 0,
+          lastActive: Date.now()
+        };
+
+        if (fbReady && window.RewineFirebase) {
+          try {
+            const { db, doc, getDoc, setDoc, updateDoc, serverTimestamp } = window.RewineFirebase;
+            const userRef = doc(db, 'rewine_users', uid);
+            const snap = await getDoc(userRef);
+            if (!snap.exists()) {
+              const newDoc = { ...fallbackProfile, createdAt: serverTimestamp() };
+              await setDoc(userRef, newDoc);
+              setUserData(fallbackProfile);
+              saveLocalState({ userData: fallbackProfile });
+              setDbStatus('connected');
+              return fallbackProfile;
+            } else {
+              await updateDoc(userRef, { lastActive: Date.now() }).catch(() => {});
+              const data = { uid, ...snap.data() };
+              setUserData(data);
+              saveLocalState({ userData: data });
+              setDbStatus('connected');
+              return data;
+            }
+          } catch {
+            setDbStatus('local');
+          }
+        }
+
+        setUserData(fallbackProfile);
+        saveLocalState({ userData: fallbackProfile });
+        return fallbackProfile;
+      };
+
+      useEffect(() => {
+        if (window.RewineFirebase) {
+          setFbReady(true);
+          return;
+        }
+        const onReady = () => setFbReady(true);
+        window.addEventListener("rewine-firebase-ready", onReady);
+        return () => window.removeEventListener("rewine-firebase-ready", onReady);
+      }, []);
+
+      useEffect(() => {
+        const checkAdminRoute = () => {
+          const hash = window.location.hash;
+          const params = new URLSearchParams(window.location.search);
+          if (hash === '#admin' || params.get('admin') === 'true') {
+            if (isAdminUnlocked) setActiveTab('admin');
+            else setShowAdminPinModal(true);
+          }
+        };
+        checkAdminRoute();
+        window.addEventListener('hashchange', checkAdminRoute);
+        return () => window.removeEventListener('hashchange', checkAdminRoute);
+      }, [isAdminUnlocked]);
+
+      const handleLogoSecretClick = () => {
+        setActiveTab('lobby');
+        const nextCount = logoClickCount + 1;
+        if (nextCount >= 5) {
+          setLogoClickCount(0);
+          if (isAdminUnlocked) setActiveTab('admin');
+          else setShowAdminPinModal(true);
+        } else {
+          setLogoClickCount(nextCount);
+        }
+      };
+
+      const hashString = async (str) => {
+        const encoder = new TextEncoder();
+        const data = encoder.encode(str);
+        const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+        return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
+      };
+
+      const handleAdminPinSubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const inputHash = await hashString(adminPinInput);
+          if (inputHash === ADMIN_PIN_HASH) {
+            setIsAdminUnlocked(true);
+            setShowAdminPinModal(false);
+            setAdminPinInput('');
+            setActiveTab('admin');
+            showToast('অ্যাডমিন প্যানেল আনলক হয়েছে!');
+          } else {
+            showToast('ভুল অ্যাডমিন পাসওয়ার্ড!', 'error');
+          }
+        } catch {
+          showToast('ভুল অ্যাডমিন পাসওয়ার্ড!', 'error');
+        }
+      };
+
+      useEffect(() => {
+        if (!fbReady) return;
+        const {
+          db, auth, collection, doc, updateDoc,
+          onSnapshot, query, where, signInAnonymously, onAuthStateChanged
+        } = window.RewineFirebase;
+
+        signInAnonymously(auth).catch(() => {
+          setDbStatus('local');
+          const fallbackUid = localInit.user?.uid || `guest_${Date.now().toString(36)}`;
+          const uObj = { uid: fallbackUid };
+          setUser(uObj);
+          saveLocalState({ user: uObj });
+          ensureUserProfile(fallbackUid);
         });
 
-        function selectPlatform(platform) {
-            currentPlatform = platform;
-            document.querySelectorAll('.platform-tab').forEach(tab => {
-                tab.classList.remove('bg-rwein-blue', 'text-white');
-                tab.classList.add('text-slate-400');
-            });
-            const activeTab = document.getElementById(`tab-${platform}`);
-            if (activeTab) {
-                activeTab.classList.add('bg-rwein-blue', 'text-white');
-                activeTab.classList.remove('text-slate-400');
-            }
-        }
+        let unsubUser = () => {};
+        let unsubTx = () => {};
+        let unsubHist = () => {};
 
-        function renderResolutions() {
-            document.getElementById('resolutionGrid').innerHTML = resolutions.map(res => {
-                const active = res.id === selectedResId;
-                return `
-                    <div onclick="selectResolution('${res.id}')" class="cursor-pointer p-2.5 rounded-xl border transition ${active ? 'bg-sky-500/20 border-rwein-cyan' : 'bg-navy-950/60 border-white/10 hover:border-white/30'}">
-                        <div class="flex justify-between items-center mb-0.5">
-                            <span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">${res.badge}</span>
-                            <span class="text-[10px] font-mono text-slate-400">${res.ext}</span>
-                        </div>
-                        <div class="font-bold text-white text-xs">${res.label}</div>
-                    </div>
-                `;
-            }).join('');
-        }
-
-        function selectResolution(id) {
-            selectedResId = id;
-            renderResolutions();
-        }
-
-        async function pasteClipboardLink() {
-            try {
-                const text = await navigator.clipboard.readText();
-                if (text) {
-                    document.getElementById('videoUrl').value = text;
-                    showToast('Link pasted!');
-                }
-            } catch {
-                showToast('Please paste manually.', true);
-            }
-        }
-
-        function loadSampleDemo() {
-            selectPlatform('direct');
-            document.getElementById('videoUrl').value = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4";
-            handleFetch(new Event('submit'));
-        }
-
-        function isDirectMediaUrl(url) {
-            return /\.(mp4|webm|mov|m4v|mp3|wav|ogg|m4a)(\?.*)?$/i.test(url);
-        }
-
-        async function handleFetch(e) {
-            if (e) e.preventDefault();
-            const inputUrl = document.getElementById('videoUrl').value.trim();
-            if (!inputUrl) return showToast('Enter a valid URL', true);
-
-            const loader = document.getElementById('loader');
-            const resultBox = document.getElementById('resultBox');
-            const errorBox = document.getElementById('errorBox');
-
-            errorBox.classList.add('hidden');
-            resultBox.classList.add('hidden');
-            loader.classList.remove('hidden');
-
-            // 1. Direct MP4/MP3 link handling (works without any API)
-            if (isDirectMediaUrl(inputUrl)) {
-                currentStreamUrl = inputUrl;
-                activeMediaTitle = `Rwein_Direct_${Date.now().toString().slice(-4)}`;
-                showResult(currentStreamUrl, "Direct Media File", "DIRECT LINK");
-                loader.classList.add('hidden');
-                return;
-            }
-
-            // 2. Social media URL extraction via Cobalt API v10+
-            const endpoint = (localStorage.getItem('rwein_cobalt_url') || DEFAULT_API).trim();
-            const resObj = resolutions.find(r => r.id === selectedResId);
-            const payload = {
-                url: inputUrl,
-                videoQuality: resObj.type === 'audio' ? '720' : resObj.id,
-                downloadMode: resObj.type === 'audio' ? 'audio' : 'auto',
-                audioFormat: 'mp3'
-            };
+        const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+          if (firebaseUser) {
+            const uObj = { uid: firebaseUser.uid };
+            setUser(uObj);
+            saveLocalState({ user: uObj });
+            const profile = await ensureUserProfile(firebaseUser.uid);
+            setEditUsername(profile.username);
+            setEditAvatar(profile.avatar);
 
             try {
-                const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 12000);
-
-                const response = await fetch(endpoint, {
-                    method: 'POST',
-                    headers: {
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify(payload),
-                    signal: controller.signal
-                });
-                clearTimeout(timeout);
-
-                const data = await response.json();
-
-                if (!response.ok || data.status === 'error') {
-                    throw new Error(data.error?.code || 'API returned an error or blocked the request.');
-                }
-
-                const extractedUrl = data.url || (data.picker && data.picker[0]?.url);
-                if (!extractedUrl) {
-                    throw new Error('No downloadable stream URL returned by the API.');
-                }
-
-                currentStreamUrl = extractedUrl;
-                activeMediaTitle = (data.filename || `Rwein_${currentPlatform}_${Date.now()}`).replace(/\.[^/.]+$/, "");
-                showResult(currentStreamUrl, "Extracted via API", currentPlatform.toUpperCase());
-            } catch (err) {
-                document.getElementById('errorTitle').innerText = "Video Extract করা যায়নি";
-                document.getElementById('errorDesc').innerText =
-                    `কারণ: ${err.message}. ব্রাউজার থেকে সরাসরি YouTube/Facebook/TikTok ডাউনলোড করতে হলে একটি সচল Cobalt API সার্ভার প্রয়োজন (পাবলিক সার্ভার অনেক সময় CORS বা বট প্রোটেকশনের কারণে ব্লক থাকে)। আপনি API Settings থেকে আপনার নিজস্ব সার্ভার বসাতে পারেন অথবা সরাসরি .mp4/.mp3 লিংক ব্যবহার করতে পারেন।`;
-                errorBox.classList.remove('hidden');
-            } finally {
-                loader.classList.add('hidden');
-            }
-        }
-
-        function showResult(url, sourceLabel, badgeLabel) {
-            const resObj = resolutions.find(r => r.id === selectedResId);
-            document.getElementById('platformBadge').innerText = badgeLabel;
-            document.getElementById('sourceBadge').innerText = sourceLabel;
-            document.getElementById('videoTitle').innerText = activeMediaTitle;
-            document.getElementById('directStreamUrlText').innerText = url;
-            document.getElementById('fallbackAnchor').href = url;
-
-            const videoPlayer = document.getElementById('videoPlayer');
-            const audioPlayer = document.getElementById('audioPlayer');
-
-            if (resObj.type === 'audio' || /\.(mp3|wav|ogg|m4a)(\?.*)?$/i.test(url)) {
-                videoPlayer.classList.add('hidden');
-                audioPlayer.classList.remove('hidden');
-                audioPlayer.src = url;
-            } else {
-                audioPlayer.classList.add('hidden');
-                videoPlayer.classList.remove('hidden');
-                videoPlayer.src = url;
-            }
-
-            document.getElementById('resultBox').classList.remove('hidden');
-            showToast('Stream ready for download!');
-        }
-
-        async function triggerDirectDownload() {
-            if (!currentStreamUrl || isProcessing) return;
-            isProcessing = true;
-
-            const resObj = resolutions.find(r => r.id === selectedResId);
-            const progressSection = document.getElementById('progressSection');
-            const progressBar = document.getElementById('progressBar');
-            const progressPercent = document.getElementById('progressPercent');
-            const transferredSize = document.getElementById('transferredSize');
-            const progressStatus = document.getElementById('progressStatus');
-
-            progressSection.classList.remove('hidden');
-            progressStatus.innerText = "Downloading...";
-            progressBar.style.width = "0%";
-
-            try {
-                const response = await fetch(currentStreamUrl);
-                if (!response.ok) throw new Error('Direct blob fetch blocked');
-
-                const total = parseInt(response.headers.get('content-length') || '0', 10);
-                const reader = response.body.getReader();
-                let loaded = 0;
-                const chunks = [];
-
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    chunks.push(value);
-                    loaded += value.length;
-                    const mb = (loaded / (1024 * 1024)).toFixed(1);
-                    if (total > 0) {
-                        const pct = Math.round((loaded / total) * 100);
-                        progressBar.style.width = `${pct}%`;
-                        progressPercent.innerText = `${pct}%`;
-                        transferredSize.innerText = `${mb} MB / ${(total / (1024 * 1024)).toFixed(1)} MB`;
-                    } else {
-                        progressBar.style.width = "50%";
-                        transferredSize.innerText = `${mb} MB downloaded`;
-                    }
-                }
-
-                const blob = new Blob(chunks, { type: resObj.type === 'audio' ? 'audio/mpeg' : 'video/mp4' });
-                const blobUrl = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = blobUrl;
-                a.download = `${activeMediaTitle}.${resObj.ext.toLowerCase()}`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                setTimeout(() => URL.revokeObjectURL(blobUrl), 8000);
-
-                progressBar.style.width = "100%";
-                progressPercent.innerText = "100%";
-                progressStatus.innerText = "Saved!";
-                saveToHistory(activeMediaTitle, resObj, currentStreamUrl);
-                showToast('Downloaded successfully!');
-            } catch {
-                // Fallback to native browser download/open
-                progressStatus.innerText = "Opened in browser download handler";
-                progressBar.style.width = "100%";
-                window.open(currentStreamUrl, '_blank');
-                saveToHistory(activeMediaTitle, resObj, currentStreamUrl);
-                showToast('Download link opened!');
-            } finally {
-                isProcessing = false;
-            }
-        }
-
-        function saveToHistory(title, resObj, url) {
-            const history = JSON.parse(localStorage.getItem('rwein_dl_history') || '[]');
-            history.unshift({
-                title,
-                format: `${resObj.label} (${resObj.ext})`,
-                url,
-                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-            });
-            if (history.length > 5) history.pop();
-            localStorage.setItem('rwein_dl_history', JSON.stringify(history));
-            loadHistory();
-        }
-
-        function loadHistory() {
-            const history = JSON.parse(localStorage.getItem('rwein_dl_history') || '[]');
-            const container = document.getElementById('historyList');
-            if (!history.length) {
-                container.innerHTML = `<p class="text-slate-500 italic text-center py-2">No downloads yet.</p>`;
-                return;
-            }
-            container.innerHTML = history.map(item => `
-                <div class="flex items-center justify-between p-2.5 bg-navy-950/80 rounded-lg border border-white/5">
-                    <div class="truncate mr-2">
-                        <span class="text-white font-bold block truncate">${item.title}</span>
-                        <span class="text-[10px] text-slate-400">${item.format} &bull; ${item.time}</span>
-                    </div>
-                    <a href="${item.url}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">Open</a>
-                </div>
-            `).join('');
-        }
-
-        function clearHistory() {
-            localStorage.removeItem('rwein_dl_history');
-            loadHistory();
-        }
-
-        function openApiModal() { document.getElementById('apiModal').classList.remove('hidden'); }
-        function closeApiModal() { document.getElementById('apiModal').classList.add('hidden'); }
-        function saveApiSettings() {
-            const url = document.getElementById('cobaltEndpoint').value.trim();
-            if (url) {
-                localStorage.setItem('rwein_cobalt_url', url);
-                showToast('API endpoint saved!');
-            }
-            closeApiModal();
-        }
-
-        function showToast(msg, isError = false) {
-            const toast = document.getElementById('toast');
-            document.getElementById('toastMsg').innerText = msg;
-            document.getElementById('toastIcon').className = isError ? "fa-solid fa-triangle-exclamation text-red-400" : "fa-solid fa-circle-check text-rwein-cyan";
-            toast.classList.remove('translate-y-20', 'opacity-0');
-            toast.classList.add('translate-y-0', 'opacity-100');
-            setTimeout(() => {
-                toast.classList.remove('translate-y-0', 'opacity-100');
-                toast.classList.add('translate-y-20', 'opacity-0');
-            }, 3000);
-        }
-    </script>
-</body>
-</html>
+              const userRef = doc(db, 'rewine_users', firebaseUser.uid);
+              unsubUser = onSnapshot(
+                userRef,
+                (docSnap) => {
+                  i
