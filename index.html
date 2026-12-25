@@ -54,7 +54,8 @@
       onSnapshot, query, where, addDoc, serverTimestamp
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
     import {
-      getAuth, signInAnonymously, onAuthStateChanged, linkWithCredential,
+      getAuth, signInAnonymously, signInWithEmailAndPassword, signOut,
+      fetchSignInMethodsForEmail, onAuthStateChanged, linkWithCredential,
       EmailAuthProvider, sendEmailVerification, reload
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
@@ -83,7 +84,8 @@
       window.RewineFirebase = {
         db, auth, collection, doc, setDoc, getDoc, getDocs, updateDoc,
         onSnapshot, query, where, addDoc, serverTimestamp,
-        signInAnonymously, onAuthStateChanged, linkWithCredential,
+        signInAnonymously, signInWithEmailAndPassword, signOut,
+        fetchSignInMethodsForEmail, onAuthStateChanged, linkWithCredential,
         EmailAuthProvider, sendEmailVerification, reload
       };
       window.dispatchEvent(new Event("rewine-firebase-ready"));
@@ -101,6 +103,21 @@
       Rocket: "01900-000000",
       "Binance / RedotPay": "UID: 884920145"
     };
+
+    const COUNTRY_OPTIONS = [
+      { value: "Bangladesh", label: "Bangladesh (বাংলাদেশ)" },
+      { value: "Saudi Arabia", label: "Saudi Arabia (সৌদি আরব)" },
+      { value: "United Arab Emirates", label: "United Arab Emirates (সংযুক্ত আরব আমিরাত)" },
+      { value: "Qatar", label: "Qatar (কাতার)" },
+      { value: "Kuwait", label: "Kuwait (কুয়েত)" },
+      { value: "Oman", label: "Oman (ওমান)" },
+      { value: "Bahrain", label: "Bahrain (বাহরাইন)" },
+      { value: "Malaysia", label: "Malaysia (মালয়েশিয়া)" },
+      { value: "India", label: "India (ভারত)" },
+      { value: "United Kingdom", label: "United Kingdom (যুক্তরাজ্য)" },
+      { value: "United States", label: "United States (যুক্তরাষ্ট্র)" },
+      { value: "Other", label: "Other (অন্যান্য)" }
+    ];
 
     const AVATAR_PRESETS = [
       { id: "king", label: "King", bg: "#065f46", fg: "#fde68a", symbol: "♔" },
@@ -306,6 +323,24 @@
       } catch {}
     };
 
+    const hashString = async (str) => {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(str);
+      const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
+    };
+
+    const getClientIpHash = async () => {
+      try {
+        const res = await fetch("https://api.ipify.org?format=json");
+        const data = await res.json();
+        if (!data?.ip) return null;
+        return await hashString(String(data.ip).trim());
+      } catch {
+        return null;
+      }
+    };
+
     function RewineApp() {
       const localInit = loadLocalState();
 
@@ -354,6 +389,12 @@
       const [adminSearch, setAdminSearch] = useState('');
       const [editingPoints, setEditingPoints] = useState({});
 
+      const [authView, setAuthView] = useState('register'); // 'register' | 'login'
+      const [loginEmail, setLoginEmail] = useState('');
+      const [loginPassword, setLoginPassword] = useState('');
+      const [showLoginPassword, setShowLoginPassword] = useState(false);
+      const [explicitLogoutFlag, setExplicitLogoutFlag] = useState(false);
+
       const [editUsername, setEditUsername] = useState(localInit.userData?.username || '');
       const [editEmail, setEditEmail] = useState(localInit.userData?.email || '');
       const [editCountry, setEditCountry] = useState(localInit.userData?.country || '');
@@ -365,13 +406,15 @@
 
       const userDataRef = useRef(userData);
       userDataRef.current = userData;
+      const explicitLogoutRef = useRef(explicitLogoutFlag);
+      explicitLogoutRef.current = explicitLogoutFlag;
 
       const showToast = (msg, type = 'success') => {
         setToast({ msg, type });
-        setTimeout(() => setToast(null), 3500);
+        setTimeout(() => setToast(null), 3800);
       };
 
-      const ensureUserProfile = async (uid) => {
+      const ensureUserProfile = async (uid, emailHint = '') => {
         const currentLocal = loadLocalState().userData;
         const fallbackProfile = {
           uid,
@@ -382,7 +425,7 @@
             ? currentLocal.avatar
             : makePresetAvatar(AVATAR_PRESETS[0]),
           country: currentLocal?.uid === uid ? (currentLocal.country || '') : '',
-          email: currentLocal?.uid === uid ? (currentLocal.email || '') : '',
+          email: (currentLocal?.uid === uid && currentLocal?.email) ? currentLocal.email : emailHint,
           points: currentLocal?.uid === uid ? (currentLocal.points ?? 0) : 0,
           wins: currentLocal?.uid === uid ? (currentLocal.wins ?? 0) : 0,
           losses: currentLocal?.uid === uid ? (currentLocal.losses ?? 0) : 0,
@@ -455,13 +498,6 @@
         }
       };
 
-      const hashString = async (str) => {
-        const encoder = new TextEncoder();
-        const data = encoder.encode(str);
-        const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-        return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
-      };
-
       const handleAdminPinSubmit = async (e) => {
         e.preventDefault();
         try {
@@ -487,88 +523,103 @@
           onSnapshot, query, where, signInAnonymously, onAuthStateChanged
         } = window.RewineFirebase;
 
-        signInAnonymously(auth).catch(() => {
-          setDbStatus('local');
-          const fallbackUid = localInit.user?.uid || `guest_${Date.now().toString(36)}`;
-          const uObj = { uid: fallbackUid };
-          setUser(uObj);
-          saveLocalState({ user: uObj });
-          ensureUserProfile(fallbackUid);
-        });
+        if (!auth.currentUser && !explicitLogoutRef.current) {
+          signInAnonymously(auth).catch(() => {
+            setDbStatus('local');
+            const fallbackUid = localInit.user?.uid || `guest_${Date.now().toString(36)}`;
+            const uObj = { uid: fallbackUid };
+            setUser(uObj);
+            saveLocalState({ user: uObj });
+            ensureUserProfile(fallbackUid);
+          });
+        }
 
         let unsubUser = () => {};
         let unsubTx = () => {};
         let unsubHist = () => {};
 
         const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
-          if (firebaseUser) {
-            const uObj = { uid: firebaseUser.uid };
-            setUser(uObj);
-            saveLocalState({ user: uObj });
-            // Keep the Firestore verification flag synchronized with Firebase Authentication.
-            if (firebaseUser.email && firebaseUser.emailVerified) {
-              try {
-                await updateDoc(doc(db, 'rewine_users', firebaseUser.uid), {
-                  email: firebaseUser.email.toLowerCase(),
-                  emailVerified: true,
-                  emailVerifiedAt: window.RewineFirebase.serverTimestamp()
-                });
-              } catch (verificationSyncError) {
-                // A profile may not exist yet; it will be saved after profile setup.
-              }
-            }
-            const profile = await ensureUserProfile(firebaseUser.uid);
-            setEditUsername(profile.username);
-            setEditAvatar(profile.avatar);
-            setEditEmail(profile.email || '');
-            setEditCountry(profile.country || '');
+          if (!firebaseUser) {
+            setUser(null);
+            setUserData(null);
+            setUserTransactions([]);
+            setMatchHistory([]);
+            setDbStatus('local');
+            return;
+          }
 
-            try {
-              const userRef = doc(db, 'rewine_users', firebaseUser.uid);
-              unsubUser = onSnapshot(
-                userRef,
-                (docSnap) => {
-                  if (docSnap.exists()) {
-                    const data = { uid: firebaseUser.uid, ...docSnap.data() };
-                    setUserData(data);
-                    saveLocalState({ userData: data });
-                    setDbStatus('connected');
-                  }
-                },
-                () => setDbStatus('local')
-              );
-            } catch {
-              setDbStatus('local');
-            }
+          explicitLogoutRef.current = false;
+          setExplicitLogoutFlag(false);
 
-            try {
-              const txQuery = query(collection(db, 'rewine_transactions'), where('uid', '==', firebaseUser.uid));
-              unsubTx = onSnapshot(
-                txQuery,
-                (snapshot) => {
-                  const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-                  list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-                  setUserTransactions(list);
-                  saveLocalState({ userTransactions: list });
-                },
-                () => {}
-              );
-            } catch {}
+          const uObj = { uid: firebaseUser.uid, email: firebaseUser.email || '' };
+          setUser(uObj);
+          saveLocalState({ user: uObj });
 
+          if (firebaseUser.email && firebaseUser.emailVerified) {
             try {
-              const histQuery = query(collection(db, 'rewine_history'), where('players', 'array-contains', firebaseUser.uid));
-              unsubHist = onSnapshot(
-                histQuery,
-                (snapshot) => {
-                  const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-                  list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-                  setMatchHistory(list);
-                  saveLocalState({ matchHistory: list });
-                },
-                () => {}
-              );
+              await updateDoc(doc(db, 'rewine_users', firebaseUser.uid), {
+                email: firebaseUser.email.toLowerCase(),
+                emailVerified: true,
+                emailVerifiedAt: window.RewineFirebase.serverTimestamp()
+              });
             } catch {}
           }
+
+          const profile = await ensureUserProfile(firebaseUser.uid, firebaseUser.email || '');
+          setEditUsername(profile.username || '');
+          setEditAvatar(profile.avatar || makePresetAvatar(AVATAR_PRESETS[0]));
+          setEditEmail(profile.email || firebaseUser.email || '');
+          setEditCountry(profile.country || '');
+
+          try {
+            const userRef = doc(db, 'rewine_users', firebaseUser.uid);
+            unsubUser = onSnapshot(
+              userRef,
+              (docSnap) => {
+                if (docSnap.exists()) {
+                  const data = { uid: firebaseUser.uid, ...docSnap.data() };
+                  setUserData(data);
+                  setEditUsername(data.username || '');
+                  setEditEmail(data.email || '');
+                  setEditCountry(data.country || '');
+                  setEditAvatar(data.avatar || makePresetAvatar(AVATAR_PRESETS[0]));
+                  saveLocalState({ userData: data });
+                  setDbStatus('connected');
+                }
+              },
+              () => setDbStatus('local')
+            );
+          } catch {
+            setDbStatus('local');
+          }
+
+          try {
+            const txQuery = query(collection(db, 'rewine_transactions'), where('uid', '==', firebaseUser.uid));
+            unsubTx = onSnapshot(
+              txQuery,
+              (snapshot) => {
+                const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+                setUserTransactions(list);
+                saveLocalState({ userTransactions: list });
+              },
+              () => {}
+            );
+          } catch {}
+
+          try {
+            const histQuery = query(collection(db, 'rewine_history'), where('players', 'array-contains', firebaseUser.uid));
+            unsubHist = onSnapshot(
+              histQuery,
+              (snapshot) => {
+                const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+                setMatchHistory(list);
+                saveLocalState({ matchHistory: list });
+              },
+              () => {}
+            );
+          } catch {}
         });
 
         return () => {
@@ -628,25 +679,82 @@
         };
       }, [fbReady, isAdminUnlocked, dbStatus]);
 
-      const handleManualDbConnect = async () => {
-        setDbStatus('connecting');
-        const activeUid = user?.uid || `guest_${Date.now().toString(36)}`;
-        if (!user) {
-          const uObj = { uid: activeUid };
-          setUser(uObj);
-          saveLocalState({ user: uObj });
+      const handleEmailLogin = async (e) => {
+        e.preventDefault();
+        const emailClean = loginEmail.trim().toLowerCase();
+        if (!emailClean || !loginPassword) {
+          alert("ইমেইল এবং পাসওয়ার্ড দিন।");
+          return;
         }
+        if (!fbReady || !window.RewineFirebase) {
+          showToast('Firebase সংযোগ প্রস্তুত নয়।', 'error');
+          return;
+        }
+
+        const { auth, signInWithEmailAndPassword } = window.RewineFirebase;
+        try {
+          explicitLogoutRef.current = false;
+          setExplicitLogoutFlag(false);
+          const cred = await signInWithEmailAndPassword(auth, emailClean, loginPassword);
+          const uid = cred.user.uid;
+          const profile = await ensureUserProfile(uid, emailClean);
+          setEditUsername(profile.username || '');
+          setEditEmail(profile.email || emailClean);
+          setEditCountry(profile.country || '');
+          setEditAvatar(profile.avatar || makePresetAvatar(AVATAR_PRESETS[0]));
+          setLoginPassword('');
+          showToast('লগইন সফল! আপনার প্রোফাইল, পয়েন্ট ও হিস্টরি অটোমেটিক লোড হয়েছে।');
+        } catch (err) {
+          console.error('Login error:', err);
+          alert('লগইন ব্যর্থ হয়েছে! ইমেইল বা পাসওয়ার্ড সঠিক নয়।');
+          showToast('লগইন ব্যর্থ হয়েছে!', 'error');
+        }
+      };
+
+      const handleLogout = async () => {
+        explicitLogoutRef.current = true;
+        setExplicitLogoutFlag(true);
         if (fbReady && window.RewineFirebase) {
           try {
-            await window.RewineFirebase.signInAnonymously(window.RewineFirebase.auth);
+            await window.RewineFirebase.signOut(window.RewineFirebase.auth);
           } catch {}
         }
-        const profile = await ensureUserProfile(activeUid);
-        setEditUsername(profile.username);
-        setEditAvatar(profile.avatar);
-        setEditEmail(profile.email || '');
-        setEditCountry(profile.country || '');
-        showToast(dbStatus === 'connected' ? 'ডাটাবেজের সাথে সফলভাবে কানেক্টেড!' : 'প্রোফাইল ডাটা সিঙ্ক সম্পন্ন হয়েছে!');
+        try {
+          localStorage.removeItem('rewine_local_state_v1');
+        } catch {}
+        setUser(null);
+        setUserData(null);
+        setUserTransactions([]);
+        setMatchHistory([]);
+        setEditPassword('');
+        setAuthView('login');
+        showToast('লগআউট সম্পন্ন হয়েছে। আবার লগইন করলে সব ডাটা অটোমেটিক ফিরবে।');
+      };
+
+      const handleManualDbConnect = async () => {
+        setDbStatus('connecting');
+        if (fbReady && window.RewineFirebase) {
+          const { auth, signInAnonymously } = window.RewineFirebase;
+          if (!auth.currentUser) {
+            try {
+              explicitLogoutRef.current = false;
+              setExplicitLogoutFlag(false);
+              await signInAnonymously(auth);
+            } catch {}
+          }
+          const currentUid = auth.currentUser?.uid || user?.uid;
+          if (currentUid) {
+            const profile = await ensureUserProfile(currentUid, auth.currentUser?.email || '');
+            setEditUsername(profile.username || '');
+            setEditAvatar(profile.avatar || makePresetAvatar(AVATAR_PRESETS[0]));
+            setEditEmail(profile.email || '');
+            setEditCountry(profile.country || '');
+            showToast('ডাটাবেজের সাথে সিঙ্ক সম্পন্ন হয়েছে!');
+            return;
+          }
+        }
+        setDbStatus('local');
+        showToast('আগে লগইন করুন অথবা নতুন অ্যাকাউন্ট তৈরি করুন।', 'error');
       };
 
       const handleConnectByIdOrName = async (e) => {
@@ -665,8 +773,10 @@
                 return;
               }
               setUserData(linked);
-              setEditUsername(linked.username);
-              setEditAvatar(linked.avatar);
+              setEditUsername(linked.username || '');
+              setEditEmail(linked.email || '');
+              setEditCountry(linked.country || '');
+              setEditAvatar(linked.avatar || makePresetAvatar(AVATAR_PRESETS[0]));
               saveLocalState({ user: { uid: raw }, userData: linked });
               setDbStatus('connected');
               setConnectInput('');
@@ -1309,18 +1419,21 @@
 
       const handleProfileSave = async (e) => {
         e.preventDefault();
-        const activeUid = user?.uid || userData?.uid || `guest_${Date.now().toString(36)}`;
-        const nextUsername = editUsername.trim() || userData?.username || `Player_${activeUid.slice(0, 5).toUpperCase()}`;
+        const nextUsername = editUsername.trim();
         const nextEmail = editEmail.trim().toLowerCase();
         const nextCountry = editCountry.trim();
         const nextAvatar = editAvatar.trim() || userData?.avatar || makePresetAvatar(AVATAR_PRESETS[0]);
 
+        if (!nextUsername) {
+          alert('ইউজারনেম লিখুন!');
+          return;
+        }
         if (!nextEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
-          showToast('সঠিক ইমেইল ঠিকানা লিখুন!', 'error');
+          alert('সঠিক ইমেইল ঠিকানা লিখুন!');
           return;
         }
         if (!nextCountry) {
-          showToast('আপনার Country নির্বাচন করুন!', 'error');
+          alert('আপনার Country ড্রপডাউন থেকে নির্বাচন করুন!');
           return;
         }
         if (!fbReady || !window.RewineFirebase) {
@@ -1328,47 +1441,94 @@
           return;
         }
 
-        const { db, auth, doc, setDoc, serverTimestamp, collection, query, where, getDocs,
-          linkWithCredential, EmailAuthProvider, sendEmailVerification, reload } = window.RewineFirebase;
+        const {
+          db, auth, doc, setDoc, serverTimestamp, collection, query, where, getDocs,
+          linkWithCredential, EmailAuthProvider, sendEmailVerification, reload,
+          fetchSignInMethodsForEmail
+        } = window.RewineFirebase;
+
         let firebaseUser = auth.currentUser;
         if (!firebaseUser) {
-          showToast('আপনার লগইন সেশন পাওয়া যায়নি। পেজ রিফ্রেশ করে আবার চেষ্টা করুন।', 'error');
+          alert('আগে লগইন করুন অথবা পেজ রিফ্রেশ করুন।');
           return;
         }
 
-        // Convert the existing anonymous Firebase account into an email/password account.
-        // This preserves the user's Firebase UID and existing points/game history.
+        // 1) Block duplicate email across Auth & Firestore before creating any account
+        try {
+          const methods = await fetchSignInMethodsForEmail(auth, nextEmail);
+          const isOwnCurrentEmail = (firebaseUser.email || '').toLowerCase() === nextEmail;
+          if (methods && methods.length > 0 && !isOwnCurrentEmail) {
+            alert('এই ইমেইল দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট আছে! নতুন অ্যাকাউন্ট তৈরি করা যাবে না — অনুগ্রহ করে লগইন করুন।');
+            setAuthView('login');
+            setLoginEmail(nextEmail);
+            showToast('একই ইমেইলে দ্বিতীয় অ্যাকাউন্ট অনুমোদিত নয়।', 'error');
+            return;
+          }
+        } catch {}
+
+        try {
+          const emailCheck = await getDocs(query(collection(db, 'rewine_users'), where('email', '==', nextEmail)));
+          const duplicate = emailCheck.docs.find(item => item.id !== firebaseUser.uid);
+          if (duplicate) {
+            alert('এই ইমেইলটি ইতিমধ্যে অন্য একটি প্রোফাইলে সংরক্ষিত আছে! নতুন অ্যাকাউন্ট তৈরি করা যাবে না।');
+            setAuthView('login');
+            setLoginEmail(nextEmail);
+            showToast('এই ইমেইলটি অন্য অ্যাকাউন্টে ব্যবহৃত।', 'error');
+            return;
+          }
+        } catch {}
+
+        // 2) Best-effort One Phone/Network IP lock for brand-new account creation
+        let ipHash = null;
+        if (firebaseUser.isAnonymous) {
+          ipHash = await getClientIpHash();
+          if (ipHash) {
+            try {
+              const ipRef = doc(db, 'rewine_ip_locks', ipHash);
+              const ipSnap = await getDoc(ipRef);
+              if (ipSnap.exists() && ipSnap.data()?.uid && ipSnap.data().uid !== firebaseUser.uid) {
+                alert('এই ফোন/নেটওয়ার্ক IP থেকে ইতিমধ্যে একটি অ্যাকাউন্ট তৈরি হয়েছে! একটি IP দিয়ে দ্বিতীয় অ্যাকাউন্ট তৈরি করা যাবে না।');
+                showToast('এক IP-তে একটি অ্যাকাউন্ট সীমা সক্রিয়।', 'error');
+                return;
+              }
+            } catch {}
+          }
+        }
+
+        // 3) Convert anonymous Firebase account to Email/Password (preserves UID, points, history)
         try {
           if (firebaseUser.isAnonymous) {
             if (!editPassword || editPassword.trim().length < 6) {
-              showToast('ইমেইল অ্যাকাউন্ট তৈরি করতে কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন!', 'error');
+              alert('ইমেইল অ্যাকাউন্ট তৈরি করতে কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন!');
               return;
             }
             const credential = EmailAuthProvider.credential(nextEmail, editPassword.trim());
             const linked = await linkWithCredential(firebaseUser, credential);
             firebaseUser = linked.user;
             await sendEmailVerification(firebaseUser);
-            showToast('ভেরিফিকেশন ইমেইল পাঠানো হয়েছে। ইনবক্সের লিংকে ক্লিক করে ইমেইল নিশ্চিত করুন।');
+            showToast('ভেরিফিকেশন ইমেইল পাঠানো হয়েছে। ইনবক্স/Spam চেক করুন।');
           } else {
             await reload(firebaseUser);
             firebaseUser = auth.currentUser;
             if ((firebaseUser.email || '').toLowerCase() !== nextEmail) {
-              showToast('এই অ্যাকাউন্টের লগইন ইমেইল আলাদা। ইমেইল পরিবর্তনের জন্য পুনরায় লগইনসহ নিরাপদ পরিবর্তন প্রয়োজন।', 'error');
+              alert('এই অ্যাকাউন্টের লগইন ইমেইল পরিবর্তন করা যাবে না।');
               return;
             }
             if (!firebaseUser.emailVerified) {
               await sendEmailVerification(firebaseUser);
-              showToast('ভেরিফিকেশন ইমেইল আবার পাঠানো হয়েছে। ইনবক্স ও Spam ফোল্ডার দেখুন।');
+              showToast('ভেরিফিকেশন ইমেইল আবার পাঠানো হয়েছে।');
             }
           }
         } catch (authError) {
           console.error('Email account / verification error:', authError);
           if (authError.code === 'auth/email-already-in-use') {
-            showToast('এই ইমেইলে আগে থেকেই অ্যাকাউন্ট আছে। সেই অ্যাকাউন্টে লগইন করতে হবে।', 'error');
+            alert('এই ইমেইল দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট আছে! দ্বিতীয় অ্যাকাউন্ট তৈরি করা যাবে না — লগইন করুন।');
+            setAuthView('login');
+            setLoginEmail(nextEmail);
           } else if (authError.code === 'auth/weak-password') {
-            showToast('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।', 'error');
+            alert('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
           } else if (authError.code === 'auth/invalid-email') {
-            showToast('ইমেইল ঠিকানাটি সঠিক নয়।', 'error');
+            alert('ইমেইল ঠিকানাটি সঠিক নয়।');
           } else {
             showToast('ইমেইল ভেরিফিকেশন শুরু করা যায়নি: ' + (authError.message || 'Firebase error'), 'error');
           }
@@ -1384,16 +1544,11 @@
           emailVerified: verified,
           country: nextCountry,
           avatar: nextAvatar,
+          ipHash: userData?.ipHash || ipHash || null,
           lastActive: Date.now()
         };
 
         try {
-          const emailCheck = await getDocs(query(collection(db, 'rewine_users'), where('email', '==', nextEmail)));
-          const duplicate = emailCheck.docs.find(item => item.id !== firebaseUser.uid);
-          if (duplicate) {
-            showToast('এই ইমেইলটি অন্য একটি প্রোফাইলে ব্যবহার করা হয়েছে!', 'error');
-            return;
-          }
           await setDoc(doc(db, 'rewine_users', firebaseUser.uid), {
             uid: firebaseUser.uid,
             username: nextUsername,
@@ -1404,23 +1559,32 @@
             points: updatedProfile.points ?? 0,
             wins: updatedProfile.wins ?? 0,
             losses: updatedProfile.losses ?? 0,
+            ipHash: updatedProfile.ipHash,
             lastActive: Date.now(),
             updatedAt: serverTimestamp()
           }, { merge: true });
 
-          setUser({ uid: firebaseUser.uid });
+          if (ipHash) {
+            await setDoc(doc(db, 'rewine_ip_locks', ipHash), {
+              uid: firebaseUser.uid,
+              email: nextEmail,
+              createdAt: serverTimestamp()
+            }, { merge: true }).catch(() => {});
+          }
+
+          setUser({ uid: firebaseUser.uid, email: nextEmail });
           setUserData(updatedProfile);
           setEditUsername(nextUsername);
           setEditEmail(nextEmail);
           setEditCountry(nextCountry);
           setEditAvatar(nextAvatar);
           setEditPassword('');
-          saveLocalState({ user: { uid: firebaseUser.uid }, userData: updatedProfile });
+          saveLocalState({ user: { uid: firebaseUser.uid, email: nextEmail }, userData: updatedProfile });
           setDbStatus('connected');
           if (verified) {
-            showToast('প্রোফাইল সেভ হয়েছে এবং ইমেইল ভেরিফাইড!');
+            showToast('Username, Email, Country ও প্রোফাইল সেভ হয়েছে!');
           } else {
-            showToast('প্রোফাইল সেভ হয়েছে, তবে ইমেইল ভেরিফিকেশন বাকি। ইমেইলের লিংকে ক্লিক করুন।');
+            showToast('Username, Email ও Country সেভ হয়েছে! ইমেইলের লিংকে ক্লিক করে ভেরিফাই করুন।');
           }
         } catch (err) {
           console.error('Firestore profile save error:', err);
@@ -2247,126 +2411,207 @@
                           ? 'Firestore ডাটাবেজ কানেক্টেড'
                           : dbStatus === 'connecting'
                           ? 'ডাটাবেজে কানেক্ট হচ্ছে...'
-                          : 'লোকাল স্টোরেজ সিঙ্ক সক্রিয়'}
+                          : 'লগআউট অবস্থায় আছেন / লোকাল সিঙ্ক'}
                       </h3>
                     </div>
                     <p className="text-xs text-slate-400 mt-1 font-mono break-all">
-                      UID: {userData?.uid || user?.uid || 'Initializing...'}
+                      UID: {userData?.uid || user?.uid || 'Signed out'}
                     </p>
                   </div>
+                  <div className="flex gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleManualDbConnect}
+                      className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs"
+                    >
+                      সিঙ্ক
+                    </button>
+                    {user && (
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 font-black text-xs"
+                      >
+                        Logout
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex bg-slate-900 border border-slate-800 rounded-2xl p-1 gap-1">
                   <button
                     type="button"
-                    onClick={handleManualDbConnect}
-                    className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shrink-0"
+                    onClick={() => setAuthView('register')}
+                    className={`flex-1 py-2.5 rounded-xl text-xs font-black ${
+                      authView === 'register' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                    }`}
                   >
-                    ডাটাবেজ কানেক্ট / সিঙ্ক
+                    অ্যাকাউন্ট / প্রোফাইল সেভ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthView('login')}
+                    className={`flex-1 py-2.5 rounded-xl text-xs font-black ${
+                      authView === 'login' ? 'bg-indigo-500 text-white' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    লগইন (Auto Restore)
                   </button>
                 </div>
 
-                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8">
-                  <h2 className="text-xl font-black text-white mb-2">প্রোফাইল সেটিংস</h2>
-                  <p className="text-xs text-slate-400 mb-6">আপনার Country, Username, Profile Photo এবং Email একই Firebase UID-এর অধীনে সংরক্ষিত হবে। Email দিয়ে Admin database-এ ইউজার খুঁজে পাবেন।</p>
-                  <form onSubmit={handleProfileSave} className="space-y-6">
-                    <div className="flex flex-col items-center gap-4">
-                      <img
-                        src={editAvatar || userData?.avatar || makePresetAvatar(AVATAR_PRESETS[0])}
-                        alt="Profile"
-                        className="w-24 h-24 rounded-2xl object-cover border-2 border-emerald-500 bg-slate-800"
-                      />
-                      <div className="flex flex-wrap items-center justify-center gap-2">
-                        {AVATAR_PRESETS.map((preset) => {
-                          const dataUrl = makePresetAvatar(preset);
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              onClick={() => setEditAvatar(dataUrl)}
-                              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5"
-                            >
-                              <span>{preset.symbol}</span>
-                              <span>{preset.label}</span>
-                            </button>
-                          );
-                        })}
-                        <label className="cursor-pointer px-4 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-bold text-emerald-300 border border-emerald-500/30">
-                          ছবি আপলোড
-                          <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
-                        </label>
-                      </div>
-                    </div>
-
+                {authView === 'login' ? (
+                  <form onSubmit={handleEmailLogin} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-5">
                     <div>
-                      <label className="block text-xs font-bold text-slate-400 mb-1.5">দেশ (Country)</label>
-                      <input
-                        type="text"
-                        value={editCountry}
-                        onChange={(e) => setEditCountry(e.target.value)}
-                        placeholder="যেমন: Bangladesh / Saudi Arabia"
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold"
-                        required
-                      />
+                      <h2 className="text-xl font-black text-white">ইমেইল দিয়ে লগইন করুন</h2>
+                      <p className="text-xs text-slate-400 mt-1">লগইন করলে আপনার Username, Email, Country, পয়েন্ট ও গেম হিস্টরি অটোমেটিক লোড হবে।</p>
                     </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 mb-1.5">ইউজারনেম (Username)</label>
-                      <input
-                        type="text"
-                        value={editUsername}
-                        onChange={(e) => setEditUsername(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold"
-                        required
-                      />
-                    </div>
-
                     <div>
                       <label className="block text-xs font-bold text-slate-400 mb-1.5">ইমেইল (Email)</label>
                       <input
                         type="email"
-                        value={editEmail}
-                        onChange={(e) => setEditEmail(e.target.value)}
+                        value={loginEmail}
+                        onChange={(e) => setLoginEmail(e.target.value)}
                         placeholder="example@email.com"
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold focus:outline-none focus:border-emerald-500"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold focus:outline-none focus:border-indigo-500"
+                        required
                       />
                     </div>
-
-                    <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-4 space-y-2">
-                      <p className="text-sm font-bold text-white">ইমেইল ভেরিফিকেশন</p>
-                      <p className="text-xs text-slate-400">প্রোফাইল সেভ করলে Firebase আপনার ইমেইলে একটি verification link পাঠাবে। লিংকে ক্লিক করার পর এখানে এসে নিচের বাটনে চাপ দিন।</p>
-                      <p className={`text-xs font-bold ${userData?.emailVerified ? 'text-emerald-400' : 'text-amber-300'}`}>
-                        {userData?.emailVerified ? '✓ Email verified' : '● Email verification pending'}
-                      </p>
-                      <button type="button" onClick={handleCheckEmailVerification} className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold">
-                        ভেরিফিকেশন স্ট্যাটাস চেক করুন
-                      </button>
-                    </div>
-
                     <div>
-                      <label className="block text-xs font-bold text-slate-400 mb-1.5">
-                        পাসওয়ার্ড (Password)
-                      </label>
+                      <label className="block text-xs font-bold text-slate-400 mb-1.5">পাসওয়ার্ড (Password)</label>
                       <div className="relative">
                         <input
-                          type={showProfilePassword ? 'text' : 'password'}
-                          value={editPassword}
-                          onChange={(e) => setEditPassword(e.target.value)}
-                          placeholder={'নতুন ইমেইল অ্যাকাউন্টের জন্য কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন'}
-                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 pr-16 text-white font-bold focus:outline-none focus:border-emerald-500"
+                          type={showLoginPassword ? 'text' : 'password'}
+                          value={loginPassword}
+                          onChange={(e) => setLoginPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 pr-16 text-white font-bold focus:outline-none focus:border-indigo-500"
+                          required
                         />
                         <button
                           type="button"
-                          onClick={() => setShowProfilePassword(prev => !prev)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-400 hover:text-emerald-300"
+                          onClick={() => setShowLoginPassword(prev => !prev)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-indigo-400"
                         >
-                          {showProfilePassword ? 'Hide' : 'Show'}
+                          {showLoginPassword ? 'Hide' : 'Show'}
                         </button>
                       </div>
                     </div>
-
-                    <button type="submit" className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm">
-                      প্রোফাইল সেভ করুন
+                    <button type="submit" className="w-full py-3.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-black text-sm">
+                      লগইন করুন
                     </button>
                   </form>
-                </div>
+                ) : (
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8">
+                    <h2 className="text-xl font-black text-white mb-2">প্রোফাইল সেটিংস</h2>
+                    <p className="text-xs text-slate-400 mb-6">
+                      একটি ফোন/IP ও একটি ইমেইলে একটি মাত্র অ্যাকাউন্ট তৈরি হবে। একই ইমেইলে দ্বিতীয় অ্যাকাউন্ট চেষ্টা করলে অ্যালার্ট আসবে।
+                    </p>
+                    <form onSubmit={handleProfileSave} className="space-y-6">
+                      <div className="flex flex-col items-center gap-4">
+                        <img
+                          src={editAvatar || userData?.avatar || makePresetAvatar(AVATAR_PRESETS[0])}
+                          alt="Profile"
+                          className="w-24 h-24 rounded-2xl object-cover border-2 border-emerald-500 bg-slate-800"
+                        />
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          {AVATAR_PRESETS.map((preset) => {
+                            const dataUrl = makePresetAvatar(preset);
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => setEditAvatar(dataUrl)}
+                                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5"
+                              >
+                                <span>{preset.symbol}</span>
+                                <span>{preset.label}</span>
+                              </button>
+                            );
+                          })}
+                          <label className="cursor-pointer px-4 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-bold text-emerald-300 border border-emerald-500/30">
+                            ছবি আপলোড
+                            <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
+                          </label>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-400 mb-1.5">দেশ (Country)</label>
+                        <select
+                          value={editCountry}
+                          onChange={(e) => setEditCountry(e.target.value)}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold focus:outline-none focus:border-emerald-500"
+                          required
+                        >
+                          <option value="">দেশ নির্বাচন করুন</option>
+                          {COUNTRY_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-400 mb-1.5">ইউজারনেম (Username)</label>
+                        <input
+                          type="text"
+                          value={editUsername}
+                          onChange={(e) => setEditUsername(e.target.value)}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold"
+                          required
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-400 mb-1.5">ইমেইল (Email)</label>
+                        <input
+                          type="email"
+                          value={editEmail}
+                          onChange={(e) => setEditEmail(e.target.value)}
+                          placeholder="example@email.com"
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold focus:outline-none focus:border-emerald-500"
+                          required
+                        />
+                      </div>
+
+                      <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-4 space-y-2">
+                        <p className="text-sm font-bold text-white">ইমেইল ভেরিফিকেশন</p>
+                        <p className="text-xs text-slate-400">প্রোফাইল সেভ করলে Firebase আপনার ইমেইলে একটি verification link পাঠাবে। লিংকে ক্লিক করার পর নিচের বাটনে চাপ দিন।</p>
+                        <p className={`text-xs font-bold ${userData?.emailVerified ? 'text-emerald-400' : 'text-amber-300'}`}>
+                          {userData?.emailVerified ? '✓ Email verified' : '● Email verification pending'}
+                        </p>
+                        <button type="button" onClick={handleCheckEmailVerification} className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold">
+                          ভেরিফিকেশন স্ট্যাটাস চেক করুন
+                        </button>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-400 mb-1.5">
+                          পাসওয়ার্ড (Password)
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showProfilePassword ? 'text' : 'password'}
+                            value={editPassword}
+                            onChange={(e) => setEditPassword(e.target.value)}
+                            placeholder="নতুন ইমেইল অ্যাকাউন্টের জন্য কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 pr-16 text-white font-bold focus:outline-none focus:border-emerald-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowProfilePassword(prev => !prev)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-400 hover:text-emerald-300"
+                          >
+                            {showProfilePassword ? 'Hide' : 'Show'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <button type="submit" className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm">
+                        প্রোফাইল সেভ করুন
+                      </button>
+                    </form>
+                  </div>
+                )}
 
                 <form onSubmit={handleConnectByIdOrName} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-3">
                   <h3 className="text-sm font-black text-white">বিদ্যমান ডাটাবেজ ইউজারনেম বা UID কানেক্ট করুন</h3>
