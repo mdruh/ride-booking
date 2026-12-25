@@ -656,16 +656,7 @@
             const q = query(collection(db, 'rewine_users'), where('username', '==', raw));
             const qSnap = await getDocs(q);
             if (!qSnap.empty) {
-              const docFound = qSnap.docs[0];
-              const linked = { uid: docFound.id, ...docFound.data() };
               showToast('User found. For account security, connecting by username does not switch your signed-in account.', 'error');
-              return;
-              setEditUsername(linked.username);
-              setEditAvatar(linked.avatar);
-              saveLocalState({ user: { uid: docFound.id }, userData: linked });
-              setDbStatus('connected');
-              setConnectInput('');
-              showToast(`ডাটাবেজ অ্যাকাউন্ট "${linked.username}" কানেক্ট হয়েছে!`);
               return;
             }
           } catch {}
@@ -1323,40 +1314,81 @@
         };
 
         setUserData(updatedProfile);
+        setEditUsername(nextUsername);
+        setEditAvatar(nextAvatar);
         setEditPassword('');
         saveLocalState({ user: { uid: activeUid }, userData: updatedProfile });
 
+        let savedToFirestore = false;
         if (fbReady && window.RewineFirebase) {
           try {
-            const { db, doc, getDoc, setDoc, updateDoc, serverTimestamp } = window.RewineFirebase;
+            const { db, doc, setDoc, serverTimestamp } = window.RewineFirebase;
             const ref = doc(db, 'rewine_users', activeUid);
-            const snap = await getDoc(ref);
-            const payload = {
+            await setDoc(ref, {
+              uid: activeUid,
               username: nextUsername,
               email: nextEmail,
               hasPassword: Boolean(nextPasswordHash),
               ...(nextPasswordHash ? { passwordHash: nextPasswordHash } : {}),
               avatar: nextAvatar,
-              lastActive: Date.now()
-            };
-            if (snap.exists()) {
-              await updateDoc(ref, payload);
-            } else {
-              await setDoc(ref, { ...updatedProfile, createdAt: serverTimestamp() });
-            }
+              points: updatedProfile.points ?? 0,
+              wins: updatedProfile.wins ?? 0,
+              losses: updatedProfile.losses ?? 0,
+              lastActive: Date.now(),
+              updatedAt: serverTimestamp()
+            }, { merge: true });
+            savedToFirestore = true;
             setDbStatus('connected');
-          } catch {
+          } catch (err) {
+            console.error('Firestore profile save error:', err);
             setDbStatus('local');
           }
         }
-        showToast('প্রোফাইল, ইমেইল ও পাসওয়ার্ড সফলভাবে সেভ হয়েছে!');
+
+        if (savedToFirestore) {
+          showToast('নাম ও প্রোফাইল ছবি সফলভাবে Firestore ডাটাবেজে সেভ হয়েছে!');
+        } else {
+          showToast('ডাটাবেজে সেভ হয়নি (শুধু এই ডিভাইসে সেভ হয়েছে)। ইন্টারনেট বা Firestore rules চেক করুন।', 'error');
+        }
       };
 
       const handleImageUpload = (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        if (!file.type.startsWith('image/')) {
+          showToast('অনুগ্রহ করে একটি বৈধ ছবি সিলেক্ট করুন!', 'error');
+          return;
+        }
+
         const reader = new FileReader();
-        reader.onloadend = () => setEditAvatar(reader.result);
+        reader.onload = (event) => {
+          const img = new Image();
+          img.onload = () => {
+            const MAX_SIZE = 256;
+            let { width, height } = img;
+            if (width > height) {
+              if (width > MAX_SIZE) {
+                height = Math.round((height * MAX_SIZE) / width);
+                width = MAX_SIZE;
+              }
+            } else {
+              if (height > MAX_SIZE) {
+                width = Math.round((width * MAX_SIZE) / height);
+                height = MAX_SIZE;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+            setEditAvatar(compressedDataUrl);
+            showToast('ছবি প্রস্তুত! ডাটাবেজে সেভ করতে "প্রোফাইল সেভ করুন" বাটনে চাপুন।');
+          };
+          img.onerror = () => showToast('ছবি লোড করা যায়নি। অন্য ছবি চেষ্টা করুন।', 'error');
+          img.src = event.target.result;
+        };
         reader.readAsDataURL(file);
       };
 
