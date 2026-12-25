@@ -1,0 +1,2340 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rewine Chess Arena</title>
+  <style>
+    #google_translate_element { display:none !important; }
+    .goog-te-banner-frame, .goog-te-gadget, .goog-logo-link { display:none !important; }
+    body { top:0 !important; }
+  </style>
+  <script>
+    function googleTranslateElementInit() {
+      if (window.google && google.translate) {
+        new google.translate.TranslateElement({
+          pageLanguage: 'bn',
+          includedLanguages: 'bn,en',
+          autoDisplay: false
+        }, 'google_translate_element');
+      }
+    }
+    window.setRewineLanguage = function(language) {
+      var select = document.querySelector('.goog-te-combo');
+      if (!select) {
+        alert('Language service is still loading. Please try again in a moment.');
+        return;
+      }
+      select.value = language;
+      select.dispatchEvent(new Event('change'));
+    };
+  </script>
+  <script src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit" async></script>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    body {
+      background-color: #070B14;
+      color: #f1f5f9;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+  </style>
+</head>
+<body>
+  <div id="google_translate_element"></div>
+  <div id="root"></div>
+
+  <script type="module">
+    import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import {
+      getFirestore, collection, doc, setDoc, getDoc, getDocs, updateDoc,
+      onSnapshot, query, where, addDoc, serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+    import {
+      getAuth, signInAnonymously, onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyD8_07P9MhKM28O6uf-dCNrm-Gn739ID4Y",
+      authDomain: "my-app-78639.firebaseapp.com",
+      databaseURL: "https://my-app-78639-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "my-app-78639",
+      storageBucket: "my-app-78639.firebasestorage.app",
+      messagingSenderId: "465201338318",
+      appId: "1:465201338318:web:23206209728d475e883d9f",
+      measurementId: "G-QQY2W5BS8W"
+    };
+
+    let app, db, auth;
+    try {
+      app = !getApps().length ? initializeApp(FIREBASE_CONFIG) : getApps()[0];
+      db = getFirestore(app);
+      auth = getAuth(app);
+    } catch (error) {
+      console.error("Firebase initialization failed:", error);
+      window.RewineFirebaseInitError = error;
+    }
+
+    if (app && db && auth) {
+      window.RewineFirebase = {
+        db, auth, collection, doc, setDoc, getDoc, getDocs, updateDoc,
+        onSnapshot, query, where, addDoc, serverTimestamp,
+        signInAnonymously, onAuthStateChanged
+      };
+      window.dispatchEvent(new Event("rewine-firebase-ready"));
+    }
+  </script>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    const ADMIN_PIN_HASH = "158a323a7ba44870f23d96f1516dd70aa48e9a72db4ebb026b0a89e212a208ab";
+    const WITHDRAW_FEE_PERCENT = 18;
+    const RECEIVER_NUMBERS = {
+      bKash: "01700-000000",
+      Nagad: "01800-000000",
+      Rocket: "01900-000000",
+      "Binance / RedotPay": "UID: 884920145"
+    };
+
+    const AVATAR_PRESETS = [
+      { id: "king", label: "King", bg: "#065f46", fg: "#fde68a", symbol: "♔" },
+      { id: "queen", label: "Queen", bg: "#1e3a8a", fg: "#bae6fd", symbol: "♕" },
+      { id: "knight", label: "Knight", bg: "#7c2d12", fg: "#fed7aa", symbol: "♘" },
+      { id: "rook", label: "Rook", bg: "#312e81", fg: "#ddd6fe", symbol: "♖" }
+    ];
+
+    const makePresetAvatar = (preset) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" rx="20" fill="${preset.bg}"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-size="44" fill="${preset.fg}">${preset.symbol}</text></svg>`;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    };
+
+    const PIECE_IMAGES = {
+      wP: "https://upload.wikimedia.org/wikipedia/commons/4/45/Chess_plt45.svg",
+      wR: "https://upload.wikimedia.org/wikipedia/commons/7/72/Chess_rlt45.svg",
+      wN: "https://upload.wikimedia.org/wikipedia/commons/7/70/Chess_nlt45.svg",
+      wB: "https://upload.wikimedia.org/wikipedia/commons/b/b1/Chess_blt45.svg",
+      wQ: "https://upload.wikimedia.org/wikipedia/commons/1/15/Chess_qlt45.svg",
+      wK: "https://upload.wikimedia.org/wikipedia/commons/4/42/Chess_klt45.svg",
+      bP: "https://upload.wikimedia.org/wikipedia/commons/c/c7/Chess_pdt45.svg",
+      bR: "https://upload.wikimedia.org/wikipedia/commons/f/ff/Chess_rdt45.svg",
+      bN: "https://upload.wikimedia.org/wikipedia/commons/e/ef/Chess_ndt45.svg",
+      bB: "https://upload.wikimedia.org/wikipedia/commons/9/98/Chess_bdt45.svg",
+      bQ: "https://upload.wikimedia.org/wikipedia/commons/4/47/Chess_qdt45.svg",
+      bK: "https://upload.wikimedia.org/wikipedia/commons/f/f0/Chess_kdt45.svg"
+    };
+
+    function ChessPieceSVG({ piece, className = "w-9 h-9" }) {
+      if (!piece || !PIECE_IMAGES[piece]) return null;
+      return (
+        <img
+          src={PIECE_IMAGES[piece]}
+          alt={piece}
+          draggable={false}
+          className={`${className} select-none pointer-events-none object-contain drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)]`}
+        />
+      );
+    }
+
+    const PIECE_VALUES = { P: 10, N: 30, B: 30, R: 50, Q: 90, K: 900 };
+
+    const INITIAL_BOARD = [
+      ['bR', 'bN', 'bB', 'bQ', 'bK', 'bB', 'bN', 'bR'],
+      ['bP', 'bP', 'bP', 'bP', 'bP', 'bP', 'bP', 'bP'],
+      [null, null, null, null, null, null, null, null],
+      [null, null, null, null, null, null, null, null],
+      [null, null, null, null, null, null, null, null],
+      [null, null, null, null, null, null, null, null],
+      ['wP', 'wP', 'wP', 'wP', 'wP', 'wP', 'wP', 'wP'],
+      ['wR', 'wN', 'wB', 'wQ', 'wK', 'wB', 'wN', 'wR']
+    ];
+
+    const cloneBoard = (board) => board.map(row => [...row]);
+    const isInside = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+
+    const getPseudoMoves = (board, r, c) => {
+      const piece = board[r][c];
+      if (!piece) return [];
+      const color = piece[0];
+      const type = piece[1];
+      const moves = [];
+
+      const addIfValid = (nr, nc) => {
+        if (!isInside(nr, nc)) return false;
+        const target = board[nr][nc];
+        if (!target) {
+          moves.push([nr, nc]);
+          return true;
+        } else if (target[0] !== color) {
+          moves.push([nr, nc]);
+          return false;
+        }
+        return false;
+      };
+
+      if (type === 'P') {
+        const dir = color === 'w' ? -1 : 1;
+        const startRow = color === 'w' ? 6 : 1;
+        if (isInside(r + dir, c) && !board[r + dir][c]) {
+          moves.push([r + dir, c]);
+          if (r === startRow && !board[r + 2 * dir][c]) {
+            moves.push([r + 2 * dir, c]);
+          }
+        }
+        [-1, 1].forEach(dc => {
+          if (isInside(r + dir, c + dc)) {
+            const target = board[r + dir][c + dc];
+            if (target && target[0] !== color) moves.push([r + dir, c + dc]);
+          }
+        });
+      } else if (type === 'N') {
+        [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]].forEach(([dr, dc]) => {
+          addIfValid(r + dr, c + dc);
+        });
+      } else if (type === 'K') {
+        [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]].forEach(([dr, dc]) => {
+          addIfValid(r + dr, c + dc);
+        });
+      } else {
+        const dirs = [];
+        if (type === 'R' || type === 'Q') dirs.push([-1, 0], [1, 0], [0, -1], [0, 1]);
+        if (type === 'B' || type === 'Q') dirs.push([-1, -1], [-1, 1], [1, -1], [1, 1]);
+        dirs.forEach(([dr, dc]) => {
+          let nr = r + dr, nc = c + dc;
+          while (addIfValid(nr, nc)) {
+            nr += dr;
+            nc += dc;
+          }
+        });
+      }
+      return moves;
+    };
+
+    const isKingInCheck = (board, color) => {
+      let kr = -1, kc = -1;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (board[r][c] === `${color}K`) {
+            kr = r; kc = c; break;
+          }
+        }
+      }
+      if (kr === -1) return true;
+      const oppColor = color === 'w' ? 'b' : 'w';
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (board[r][c] && board[r][c][0] === oppColor) {
+            const moves = getPseudoMoves(board, r, c);
+            if (moves.some(([mr, mc]) => mr === kr && mc === kc)) return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const applyMoveToBoard = (board, from, to) => {
+      const next = cloneBoard(board);
+      const piece = next[from[0]][from[1]];
+      next[from[0]][from[1]] = null;
+      if (piece === 'wP' && to[0] === 0) next[to[0]][to[1]] = 'wQ';
+      else if (piece === 'bP' && to[0] === 7) next[to[0]][to[1]] = 'bQ';
+      else next[to[0]][to[1]] = piece;
+      return next;
+    };
+
+    const getLegalMoves = (board, r, c) => {
+      const piece = board[r][c];
+      if (!piece) return [];
+      const color = piece[0];
+      return getPseudoMoves(board, r, c).filter(([tr, tc]) => {
+        const simulated = applyMoveToBoard(board, [r, c], [tr, tc]);
+        return !isKingInCheck(simulated, color);
+      });
+    };
+
+    const getAllLegalMovesForColor = (board, color) => {
+      const all = [];
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (board[r][c] && board[r][c][0] === color) {
+            getLegalMoves(board, r, c).forEach(to => all.push({ from: [r, c], to }));
+          }
+        }
+      }
+      return all;
+    };
+
+    const chooseAIMove = (board, aiColor) => {
+      const allMoves = getAllLegalMovesForColor(board, aiColor);
+      if (allMoves.length === 0) return null;
+      let bestScore = -99999;
+      let bestMoves = [];
+      allMoves.forEach(move => {
+        const target = board[move.to[0]][move.to[1]];
+        let score = Math.random() * 4;
+        if (target) score += PIECE_VALUES[target[1]] * 10;
+        const nextBoard = applyMoveToBoard(board, move.from, move.to);
+        const oppColor = aiColor === 'w' ? 'b' : 'w';
+        if (isKingInCheck(nextBoard, oppColor)) score += 25;
+        if (score > bestScore) {
+          bestScore = score;
+          bestMoves = [move];
+        } else if (Math.abs(score - bestScore) < 0.5) {
+          bestMoves.push(move);
+        }
+      });
+      return bestMoves[Math.floor(Math.random() * bestMoves.length)];
+    };
+
+    const loadLocalState = () => {
+      try {
+        return JSON.parse(localStorage.getItem('rewine_local_state_v1') || '{}');
+      } catch {
+        return {};
+      }
+    };
+
+    const saveLocalState = (partial) => {
+      try {
+        const current = loadLocalState();
+        localStorage.setItem('rewine_local_state_v1', JSON.stringify({ ...current, ...partial }));
+      } catch {}
+    };
+
+    function RewineApp() {
+      const localInit = loadLocalState();
+
+      const [fbReady, setFbReady] = useState(Boolean(window.RewineFirebase));
+      const [dbStatus, setDbStatus] = useState('connecting');
+      const [language, setLanguage] = useState('bn');
+      const [user, setUser] = useState(localInit.user || null);
+      const [userData, setUserData] = useState(localInit.userData || null);
+      const [activeTab, setActiveTab] = useState('lobby');
+
+      const [accountMode, setAccountMode] = useState('real');
+      const [demoPoints, setDemoPoints] = useState(50);
+      const [onlineCount, setOnlineCount] = useState(1);
+
+      const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
+      const [showAdminPinModal, setShowAdminPinModal] = useState(false);
+      const [adminPinInput, setAdminPinInput] = useState('');
+      const [logoClickCount, setLogoClickCount] = useState(0);
+
+      const [homeBoard, setHomeBoard] = useState(INITIAL_BOARD);
+      const [homeTurn, setHomeTurn] = useState('w');
+      const [homeSelected, setHomeSelected] = useState(null);
+      const [homeValidMoves, setHomeValidMoves] = useState([]);
+      const [homeStatus, setHomeStatus] = useState('সাদা গুটির চাল — বোর্ডে ক্লিক করে খেলুন');
+
+      const [wager, setWager] = useState(5);
+      const [isSearching, setIsSearching] = useState(false);
+      const [searchTimer, setSearchTimer] = useState(0);
+      const [currentMatch, setCurrentMatch] = useState(null);
+      const [selectedSquare, setSelectedSquare] = useState(null);
+      const [validMoves, setValidMoves] = useState([]);
+      const [whiteTime, setWhiteTime] = useState(300);
+      const [blackTime, setBlackTime] = useState(300);
+      const [gameResultModal, setGameResultModal] = useState(null);
+
+      const [txType, setTxType] = useState('add');
+      const [txAmount, setTxAmount] = useState(100);
+      const [paymentMethod, setPaymentMethod] = useState('bKash');
+      const [accountNumber, setAccountNumber] = useState('');
+      const [trxId, setTrxId] = useState('');
+      const [userTransactions, setUserTransactions] = useState(localInit.userTransactions || []);
+      const [matchHistory, setMatchHistory] = useState(localInit.matchHistory || []);
+
+      const [allUsers, setAllUsers] = useState([]);
+      const [allTransactions, setAllTransactions] = useState([]);
+      const [adminSearch, setAdminSearch] = useState('');
+      const [editingPoints, setEditingPoints] = useState({});
+
+      const [editUsername, setEditUsername] = useState(localInit.userData?.username || '');
+      const [editEmail, setEditEmail] = useState(localInit.userData?.email || '');
+      const [editPassword, setEditPassword] = useState('');
+      const [showProfilePassword, setShowProfilePassword] = useState(false);
+      const [editAvatar, setEditAvatar] = useState(localInit.userData?.avatar || makePresetAvatar(AVATAR_PRESETS[0]));
+      const [connectInput, setConnectInput] = useState('');
+      const [toast, setToast] = useState(null);
+
+      const userDataRef = useRef(userData);
+      userDataRef.current = userData;
+
+      const showToast = (msg, type = 'success') => {
+        setToast({ msg, type });
+        setTimeout(() => setToast(null), 3500);
+      };
+
+      const ensureUserProfile = async (uid) => {
+        const currentLocal = loadLocalState().userData;
+        const fallbackProfile = {
+          uid,
+          username: currentLocal?.uid === uid && currentLocal?.username
+            ? currentLocal.username
+            : `Player_${uid.slice(0, 5).toUpperCase()}`,
+          avatar: currentLocal?.uid === uid && currentLocal?.avatar
+            ? currentLocal.avatar
+            : makePresetAvatar(AVATAR_PRESETS[0]),
+          points: currentLocal?.uid === uid ? (currentLocal.points ?? 0) : 0,
+          wins: currentLocal?.uid === uid ? (currentLocal.wins ?? 0) : 0,
+          losses: currentLocal?.uid === uid ? (currentLocal.losses ?? 0) : 0,
+          lastActive: Date.now()
+        };
+
+        if (fbReady && window.RewineFirebase) {
+          try {
+            const { db, doc, getDoc, setDoc, updateDoc, serverTimestamp } = window.RewineFirebase;
+            const userRef = doc(db, 'rewine_users', uid);
+            const snap = await getDoc(userRef);
+            if (!snap.exists()) {
+              const newDoc = { ...fallbackProfile, createdAt: serverTimestamp() };
+              await setDoc(userRef, newDoc);
+              setUserData(fallbackProfile);
+              saveLocalState({ userData: fallbackProfile });
+              setDbStatus('connected');
+              return fallbackProfile;
+            } else {
+              await updateDoc(userRef, { lastActive: Date.now() }).catch(() => {});
+              const data = { uid, ...snap.data() };
+              setUserData(data);
+              saveLocalState({ userData: data });
+              setDbStatus('connected');
+              return data;
+            }
+          } catch {
+            setDbStatus('local');
+          }
+        }
+
+        setUserData(fallbackProfile);
+        saveLocalState({ userData: fallbackProfile });
+        return fallbackProfile;
+      };
+
+      useEffect(() => {
+        if (window.RewineFirebase) {
+          setFbReady(true);
+          return;
+        }
+        const onReady = () => setFbReady(true);
+        window.addEventListener("rewine-firebase-ready", onReady);
+        return () => window.removeEventListener("rewine-firebase-ready", onReady);
+      }, []);
+
+      useEffect(() => {
+        const checkAdminRoute = () => {
+          const hash = window.location.hash;
+          const params = new URLSearchParams(window.location.search);
+          if (hash === '#admin' || params.get('admin') === 'true') {
+            if (isAdminUnlocked) setActiveTab('admin');
+            else setShowAdminPinModal(true);
+          }
+        };
+        checkAdminRoute();
+        window.addEventListener('hashchange', checkAdminRoute);
+        return () => window.removeEventListener('hashchange', checkAdminRoute);
+      }, [isAdminUnlocked]);
+
+      const handleLogoSecretClick = () => {
+        setActiveTab('lobby');
+        const nextCount = logoClickCount + 1;
+        if (nextCount >= 5) {
+          setLogoClickCount(0);
+          if (isAdminUnlocked) setActiveTab('admin');
+          else setShowAdminPinModal(true);
+        } else {
+          setLogoClickCount(nextCount);
+        }
+      };
+
+      const hashString = async (str) => {
+        const encoder = new TextEncoder();
+        const data = encoder.encode(str);
+        const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+        return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
+      };
+
+      const handleAdminPinSubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const inputHash = await hashString(adminPinInput);
+          if (inputHash === ADMIN_PIN_HASH) {
+            setIsAdminUnlocked(true);
+            setShowAdminPinModal(false);
+            setAdminPinInput('');
+            setActiveTab('admin');
+            showToast('অ্যাডমিন প্যানেল আনলক হয়েছে!');
+          } else {
+            showToast('ভুল অ্যাডমিন পাসওয়ার্ড!', 'error');
+          }
+        } catch {
+          showToast('ভুল অ্যাডমিন পাসওয়ার্ড!', 'error');
+        }
+      };
+
+      useEffect(() => {
+        if (!fbReady) return;
+        const {
+          db, auth, collection, doc, updateDoc,
+          onSnapshot, query, where, signInAnonymously, onAuthStateChanged
+        } = window.RewineFirebase;
+
+        signInAnonymously(auth).catch(() => {
+          setDbStatus('local');
+          const fallbackUid = localInit.user?.uid || `guest_${Date.now().toString(36)}`;
+          const uObj = { uid: fallbackUid };
+          setUser(uObj);
+          saveLocalState({ user: uObj });
+          ensureUserProfile(fallbackUid);
+        });
+
+        let unsubUser = () => {};
+        let unsubTx = () => {};
+        let unsubHist = () => {};
+
+        const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+          if (firebaseUser) {
+            const uObj = { uid: firebaseUser.uid };
+            setUser(uObj);
+            saveLocalState({ user: uObj });
+            const profile = await ensureUserProfile(firebaseUser.uid);
+            setEditUsername(profile.username);
+            setEditAvatar(profile.avatar);
+
+            try {
+              const userRef = doc(db, 'rewine_users', firebaseUser.uid);
+              unsubUser = onSnapshot(
+                userRef,
+                (docSnap) => {
+                  if (docSnap.exists()) {
+                    const data = { uid: firebaseUser.uid, ...docSnap.data() };
+                    setUserData(data);
+                    saveLocalState({ userData: data });
+                    setDbStatus('connected');
+                  }
+                },
+                () => setDbStatus('local')
+              );
+            } catch {
+              setDbStatus('local');
+            }
+
+            try {
+              const txQuery = query(collection(db, 'rewine_transactions'), where('uid', '==', firebaseUser.uid));
+              unsubTx = onSnapshot(
+                txQuery,
+                (snapshot) => {
+                  const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                  list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+                  setUserTransactions(list);
+                  saveLocalState({ userTransactions: list });
+                },
+                () => {}
+              );
+            } catch {}
+
+            try {
+              const histQuery = query(collection(db, 'rewine_history'), where('players', 'array-contains', firebaseUser.uid));
+              unsubHist = onSnapshot(
+                histQuery,
+                (snapshot) => {
+                  const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                  list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+                  setMatchHistory(list);
+                  saveLocalState({ matchHistory: list });
+                },
+                () => {}
+              );
+            } catch {}
+          }
+        });
+
+        return () => {
+          try { unsubAuth(); } catch {}
+          try { unsubUser(); } catch {}
+          try { unsubTx(); } catch {}
+          try { unsubHist(); } catch {}
+        };
+      }, [fbReady]);
+
+      useEffect(() => {
+        if (!fbReady || !user || dbStatus !== 'connected') return;
+        const { db, collection, doc, updateDoc, onSnapshot } = window.RewineFirebase;
+
+        const heartbeat = setInterval(() => {
+          updateDoc(doc(db, 'rewine_users', user.uid), { lastActive: Date.now() }).catch(() => {});
+        }, 25000);
+
+        let unsubUsers = () => {};
+        try {
+          unsubUsers = onSnapshot(
+            collection(db, 'rewine_users'),
+            (snap) => {
+              const now = Date.now();
+              const usersList = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+              const activeNow = usersList.filter(u => u.lastActive && (now - u.lastActive) < 120000);
+              setOnlineCount(Math.max(1, activeNow.length));
+              if (isAdminUnlocked) setAllUsers(usersList);
+            },
+            () => {}
+          );
+        } catch {}
+
+        return () => {
+          clearInterval(heartbeat);
+          try { unsubUsers(); } catch {}
+        };
+      }, [fbReady, user, isAdminUnlocked, dbStatus]);
+
+      useEffect(() => {
+        if (!fbReady || !isAdminUnlocked || dbStatus !== 'connected') return;
+        const { db, collection, onSnapshot } = window.RewineFirebase;
+        let unsubAllTx = () => {};
+        try {
+          unsubAllTx = onSnapshot(
+            collection(db, 'rewine_transactions'),
+            (snap) => {
+              const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+              list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+              setAllTransactions(list);
+            },
+            () => {}
+          );
+        } catch {}
+        return () => {
+          try { unsubAllTx(); } catch {}
+        };
+      }, [fbReady, isAdminUnlocked, dbStatus]);
+
+      const handleManualDbConnect = async () => {
+        setDbStatus('connecting');
+        const activeUid = user?.uid || `guest_${Date.now().toString(36)}`;
+        if (!user) {
+          const uObj = { uid: activeUid };
+          setUser(uObj);
+          saveLocalState({ user: uObj });
+        }
+        if (fbReady && window.RewineFirebase) {
+          try {
+            await window.RewineFirebase.signInAnonymously(window.RewineFirebase.auth);
+          } catch {}
+        }
+        const profile = await ensureUserProfile(activeUid);
+        setEditUsername(profile.username);
+        setEditAvatar(profile.avatar);
+        showToast(dbStatus === 'connected' ? 'ডাটাবেজের সাথে সফলভাবে কানেক্টেড!' : 'প্রোফাইল ডাটা সিঙ্ক সম্পন্ন হয়েছে!');
+      };
+
+      const handleConnectByIdOrName = async (e) => {
+        e.preventDefault();
+        const raw = connectInput.trim();
+        if (!raw) return;
+
+        if (fbReady && window.RewineFirebase) {
+          try {
+            const { db, collection, doc, getDoc, getDocs, query, where } = window.RewineFirebase;
+            const directSnap = await getDoc(doc(db, 'rewine_users', raw));
+            if (directSnap.exists()) {
+              const linked = { uid: raw, ...directSnap.data() };
+              if (user?.uid && user.uid !== raw) {
+                showToast('You cannot sign in as another user by entering their UID. Use the account login flow.', 'error');
+                return;
+              }
+              setUserData(linked);
+              setEditUsername(linked.username);
+              setEditAvatar(linked.avatar);
+              saveLocalState({ user: { uid: raw }, userData: linked });
+              setDbStatus('connected');
+              setConnectInput('');
+              showToast(`ডাটাবেজ অ্যাকাউন্ট "${linked.username}" কানেক্ট হয়েছে!`);
+              return;
+            }
+
+            const q = query(collection(db, 'rewine_users'), where('username', '==', raw));
+            const qSnap = await getDocs(q);
+            if (!qSnap.empty) {
+              const docFound = qSnap.docs[0];
+              const linked = { uid: docFound.id, ...docFound.data() };
+              showToast('User found. For account security, connecting by username does not switch your signed-in account.', 'error');
+              return;
+              setEditUsername(linked.username);
+              setEditAvatar(linked.avatar);
+              saveLocalState({ user: { uid: docFound.id }, userData: linked });
+              setDbStatus('connected');
+              setConnectInput('');
+              showToast(`ডাটাবেজ অ্যাকাউন্ট "${linked.username}" কানেক্ট হয়েছে!`);
+              return;
+            }
+          } catch {}
+        }
+
+        const updatedProfile = {
+          ...(userData || { uid: user?.uid || 'local_user', points: 0, wins: 0, losses: 0, avatar: editAvatar }),
+          username: raw
+        };
+        setUserData(updatedProfile);
+        setEditUsername(raw);
+        saveLocalState({ userData: updatedProfile });
+        setConnectInput('');
+        showToast(`ইউজারনেম "${raw}" লোকাল ডাটাবেজে সেট হয়েছে!`);
+      };
+
+      const handleHomeSquareClick = (r, c) => {
+        if (homeTurn !== 'w') return;
+        const clickedPiece = homeBoard[r][c];
+
+        if (homeSelected) {
+          const isMoveValid = homeValidMoves.some(([vr, vc]) => vr === r && vc === c);
+          if (isMoveValid) {
+            const nextBoard = applyMoveToBoard(homeBoard, homeSelected, [r, c]);
+            setHomeBoard(nextBoard);
+            setHomeSelected(null);
+            setHomeValidMoves([]);
+
+            const oppMoves = getAllLegalMovesForColor(nextBoard, 'b');
+            if (oppMoves.length === 0) {
+              setHomeStatus(isKingInCheck(nextBoard, 'b') ? 'চেকমেট! আপনি জিতেছেন!' : 'ড্র (Stalemate)!');
+              return;
+            }
+
+            setHomeTurn('b');
+            setHomeStatus('কম্পিউটার চাল দিচ্ছে...');
+            setTimeout(() => {
+              const aiMove = chooseAIMove(nextBoard, 'b');
+              if (aiMove) {
+                const afterAiBoard = applyMoveToBoard(nextBoard, aiMove.from, aiMove.to);
+                setHomeBoard(afterAiBoard);
+                const wMoves = getAllLegalMovesForColor(afterAiBoard, 'w');
+                if (wMoves.length === 0) {
+                  setHomeStatus(isKingInCheck(afterAiBoard, 'w') ? 'চেকমেট! কম্পিউটার জিতেছে!' : 'ড্র (Stalemate)!');
+                } else {
+                  setHomeTurn('w');
+                  setHomeStatus(isKingInCheck(afterAiBoard, 'w') ? 'সাবধান! আপনার রাজা চেকে আছে!' : 'আপনার চাল (সাদা গুটি)');
+                }
+              }
+            }, 450);
+            return;
+          }
+        }
+
+        if (clickedPiece && clickedPiece[0] === 'w') {
+          setHomeSelected([r, c]);
+          setHomeValidMoves(getLegalMoves(homeBoard, r, c));
+        } else {
+          setHomeSelected(null);
+          setHomeValidMoves([]);
+        }
+      };
+
+      const resetHomeBoard = () => {
+        setHomeBoard(INITIAL_BOARD);
+        setHomeTurn('w');
+        setHomeSelected(null);
+        setHomeValidMoves([]);
+        setHomeStatus('সাদা গুটির চাল — বোর্ডে ক্লিক করে খেলুন');
+      };
+
+      useEffect(() => {
+        if (!isSearching) {
+          setSearchTimer(0);
+          return;
+        }
+        const interval = setInterval(() => setSearchTimer(prev => prev + 1), 1000);
+        return () => clearInterval(interval);
+      }, [isSearching]);
+
+      useEffect(() => {
+        if (!fbReady || !user || !isSearching || accountMode !== 'real' || dbStatus !== 'connected') return;
+        let unsubQueue = () => {};
+        try {
+          const { db, doc, onSnapshot } = window.RewineFirebase;
+          const queueRef = doc(db, 'rewine_matchmaking', user.uid);
+          unsubQueue = onSnapshot(
+            queueRef,
+            (snap) => {
+              if (snap.exists()) {
+                const data = snap.data();
+                if (data.status === 'matched' && data.matchId) {
+                  setIsSearching(false);
+                  startListeningToMatch(data.matchId);
+                }
+              }
+            },
+            () => {}
+          );
+        } catch {}
+        return () => {
+          try { unsubQueue(); } catch {}
+        };
+      }, [fbReady, user, isSearching, accountMode, dbStatus]);
+
+      const startMatchmaking = async () => {
+        const activeUser = user || { uid: `guest_${Date.now().toString(36)}` };
+        const profile = userData || await ensureUserProfile(activeUser.uid);
+
+        if (accountMode === 'demo') {
+          if (demoPoints < wager) {
+            showToast('ডেমো অ্যাকাউন্টে পর্যাপ্ত ডেমো পয়েন্ট নেই! রিসেট বাটন চাপুন।', 'error');
+            return;
+          }
+          startInstantBotMatch(true, activeUser, profile);
+          return;
+        }
+
+        if ((profile.points || 0) < wager) {
+          showToast('অরিজিনাল ওয়ালেটে পর্যাপ্ত পয়েন্ট নেই! পয়েন্ট অ্যাড করুন বা ডেমো অ্যাকাউন্টে খেলুন।', 'error');
+          setActiveTab('wallet');
+          return;
+        }
+
+        if (!fbReady || dbStatus !== 'connected') {
+          startInstantBotMatch(false, activeUser, profile);
+          return;
+        }
+
+        setIsSearching(true);
+        try {
+          const { db, collection, doc, setDoc, updateDoc, onSnapshot, query, where } = window.RewineFirebase;
+          const queueRef = doc(db, 'rewine_matchmaking', activeUser.uid);
+          await setDoc(queueRef, {
+            uid: activeUser.uid,
+            username: profile.username,
+            avatar: profile.avatar,
+            wager,
+            status: 'waiting',
+            createdAt: Date.now()
+          });
+
+          const q = query(
+            collection(db, 'rewine_matchmaking'),
+            where('status', '==', 'waiting'),
+            where('wager', '==', wager)
+          );
+
+          const unsubSearch = onSnapshot(
+            q,
+            async (snapshot) => {
+              const opponentDoc = snapshot.docs.find(d => d.id !== activeUser.uid);
+              if (opponentDoc) {
+                try { unsubSearch(); } catch {}
+                const opp = opponentDoc.data();
+                const matchId = `match_${Date.now()}_${activeUser.uid.slice(0, 4)}`;
+
+                await setDoc(doc(db, 'rewine_matches', matchId), {
+                  matchId,
+                  isDemo: false,
+                  wager,
+                  white: { uid: opp.uid, username: opp.username, avatar: opp.avatar },
+                  black: { uid: activeUser.uid, username: profile.username, avatar: profile.avatar },
+                  boardJson: JSON.stringify(INITIAL_BOARD),
+                  turn: 'w',
+                  status: 'active',
+                  winner: null,
+                  reason: '',
+                  createdAt: Date.now()
+                });
+
+                await updateDoc(doc(db, 'rewine_matchmaking', opp.uid), { status: 'matched', matchId }).catch(() => {});
+                await updateDoc(doc(db, 'rewine_matchmaking', activeUser.uid), { status: 'matched', matchId }).catch(() => {});
+              }
+            },
+            () => {
+              setIsSearching(false);
+              startInstantBotMatch(false, activeUser, profile);
+            }
+          );
+        } catch {
+          setIsSearching(false);
+          startInstantBotMatch(false, activeUser, profile);
+        }
+      };
+
+      const cancelMatchmaking = async () => {
+        setIsSearching(false);
+        if (user && fbReady && window.RewineFirebase && dbStatus === 'connected') {
+          const { db, doc, setDoc } = window.RewineFirebase;
+          setDoc(doc(db, 'rewine_matchmaking', user.uid), { status: 'cancelled' }, { merge: true }).catch(() => {});
+        }
+      };
+
+      const startInstantBotMatch = async (isDemo = false, activeUserArg = null, profileArg = null) => {
+        const activeUser = activeUserArg || user || { uid: `guest_${Date.now().toString(36)}` };
+        const profile = profileArg || userData || await ensureUserProfile(activeUser.uid);
+
+        if (isDemo) {
+          if (demoPoints < wager) {
+            showToast('পর্যাপ্ত ডেমো পয়েন্ট নেই!', 'error');
+            return;
+          }
+        } else if ((profile.points || 0) < wager) {
+          showToast('অরিজিনাল ওয়ালেটে পর্যাপ্ত পয়েন্ট নেই! আগে পয়েন্ট অ্যাড করুন।', 'error');
+          setActiveTab('wallet');
+          return;
+        }
+        setIsSearching(false);
+        setCurrentMatch({
+          matchId: `${isDemo ? 'demo' : 'bot'}_${Date.now()}`,
+          isBot: true,
+          isDemo,
+          wager,
+          white: { uid: activeUser.uid, username: profile.username, avatar: profile.avatar },
+          black: {
+            uid: 'REWINE_AI_MASTER',
+            username: isDemo ? 'Rewine Demo Bot' : 'Rewine AI Grandmaster',
+            avatar: makePresetAvatar(AVATAR_PRESETS[2])
+          },
+          board: INITIAL_BOARD,
+          turn: 'w',
+          status: 'active',
+          winner: null,
+          reason: ''
+        });
+        setWhiteTime(300);
+        setBlackTime(300);
+        setActiveTab('game');
+      };
+
+      const startListeningToMatch = (matchId) => {
+        let unsubMatch = () => {};
+        try {
+          const { db, doc, onSnapshot } = window.RewineFirebase;
+          const matchRef = doc(db, 'rewine_matches', matchId);
+          unsubMatch = onSnapshot(
+            matchRef,
+            (snap) => {
+              if (snap.exists()) {
+                const data = snap.data();
+                setCurrentMatch({ ...data, board: JSON.parse(data.boardJson), isBot: false });
+                setActiveTab('game');
+              }
+            },
+            () => {}
+          );
+        } catch {}
+        setWhiteTime(300);
+        setBlackTime(300);
+        return unsubMatch;
+      };
+
+      useEffect(() => {
+        if (!currentMatch || currentMatch.status !== 'active') return;
+        const timer = setInterval(() => {
+          if (currentMatch.turn === 'w') {
+            setWhiteTime(prev => {
+              if (prev <= 1) {
+                handleGameOver(currentMatch.black.uid, 'সময় শেষ! কালো বিজয়ী');
+                return 0;
+              }
+              return prev - 1;
+            });
+          } else {
+            setBlackTime(prev => {
+              if (prev <= 1) {
+                handleGameOver(currentMatch.white.uid, 'সময় শেষ! সাদা বিজয়ী');
+                return 0;
+              }
+              return prev - 1;
+            });
+          }
+        }, 1000);
+        return () => clearInterval(timer);
+      }, [currentMatch]);
+
+      useEffect(() => {
+        if (!currentMatch || !currentMatch.isBot || currentMatch.status !== 'active') return;
+        if (currentMatch.turn === 'b') {
+          const botTimer = setTimeout(() => {
+            const aiMove = chooseAIMove(currentMatch.board, 'b');
+            if (!aiMove) {
+              const inCheck = isKingInCheck(currentMatch.board, 'b');
+              handleGameOver(
+                inCheck ? currentMatch.white.uid : 'draw',
+                inCheck ? 'চেকমেট! আপনি জিতেছেন' : 'ড্র (Stalemate)'
+              );
+              return;
+            }
+            const nextBoard = applyMoveToBoard(currentMatch.board, aiMove.from, aiMove.to);
+            const playerMoves = getAllLegalMovesForColor(nextBoard, 'w');
+            if (playerMoves.length === 0) {
+              const inCheck = isKingInCheck(nextBoard, 'w');
+              setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: 'w' }));
+              handleGameOver(
+                inCheck ? currentMatch.black.uid : 'draw',
+                inCheck ? 'চেকমেট! আপনি হেরে গেছেন' : 'ড্র (Stalemate)'
+              );
+            } else {
+              setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: 'w' }));
+            }
+          }, 650);
+          return () => clearTimeout(botTimer);
+        }
+      }, [currentMatch]);
+
+      const handleSquareClick = async (r, c) => {
+        if (!currentMatch || currentMatch.status !== 'active') return;
+        const activeUid = user?.uid || currentMatch.white.uid;
+        const myColor = currentMatch.white.uid === activeUid ? 'w' : 'b';
+        if (currentMatch.turn !== myColor) return;
+
+        const clickedPiece = currentMatch.board[r][c];
+        if (selectedSquare) {
+          const isMoveValid = validMoves.some(([vr, vc]) => vr === r && vc === c);
+          if (isMoveValid) {
+            const nextBoard = applyMoveToBoard(currentMatch.board, selectedSquare, [r, c]);
+            const nextTurn = myColor === 'w' ? 'b' : 'w';
+            setSelectedSquare(null);
+            setValidMoves([]);
+
+            const oppMoves = getAllLegalMovesForColor(nextBoard, nextTurn);
+            let gameEnded = false;
+            let winnerUid = null;
+            let endReason = '';
+
+            if (oppMoves.length === 0) {
+              gameEnded = true;
+              const inCheck = isKingInCheck(nextBoard, nextTurn);
+              if (inCheck) {
+                winnerUid = activeUid;
+                endReason = 'চেকমেট! দুর্দান্ত জয়';
+              } else {
+                winnerUid = 'draw';
+                endReason = 'ড্র (Stalemate)';
+              }
+            }
+
+            if (currentMatch.isBot || !fbReady || dbStatus !== 'connected') {
+              setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: nextTurn }));
+              if (gameEnded) handleGameOver(winnerUid, endReason);
+            } else {
+              try {
+                const { db, doc, updateDoc } = window.RewineFirebase;
+                await updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
+                  boardJson: JSON.stringify(nextBoard),
+                  turn: nextTurn,
+                  ...(gameEnded ? { status: 'finished', winner: winnerUid, reason: endReason } : {})
+                });
+                if (gameEnded) handleGameOver(winnerUid, endReason);
+              } catch {
+                setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: nextTurn }));
+                if (gameEnded) handleGameOver(winnerUid, endReason);
+              }
+            }
+            return;
+          }
+        }
+
+        if (clickedPiece && clickedPiece[0] === myColor) {
+          setSelectedSquare([r, c]);
+          setValidMoves(getLegalMoves(currentMatch.board, r, c));
+        } else {
+          setSelectedSquare(null);
+          setValidMoves([]);
+        }
+      };
+
+      const handleGameOver = async (winnerUid, reason) => {
+        if (!currentMatch || currentMatch.status === 'finished') return;
+        const activeUid = user?.uid || currentMatch.white.uid;
+        const profile = userDataRef.current || { uid: activeUid, username: currentMatch.white.username, points: 0, wins: 0, losses: 0 };
+
+        setCurrentMatch(prev => ({ ...prev, status: 'finished', winner: winnerUid, reason }));
+
+        const isDraw = winnerUid === 'draw';
+        const didIWin = winnerUid === activeUid;
+        const wagerAmt = currentMatch.wager;
+
+        if (currentMatch.isDemo) {
+          if (!isDraw) {
+            setDemoPoints(prev => didIWin ? prev + wagerAmt : Math.max(0, prev - wagerAmt));
+          }
+          setGameResultModal({
+            isDemo: true,
+            didIWin,
+            isDraw,
+            reason,
+            amount: wagerAmt,
+            opponent: currentMatch.black.username
+          });
+          return;
+        }
+
+        const oppObj = currentMatch.white.uid === activeUid ? currentMatch.black : currentMatch.white;
+        const newPoints = isDraw
+          ? (profile.points || 0)
+          : didIWin
+          ? (profile.points || 0) + wagerAmt
+          : Math.max(0, (profile.points || 0) - wagerAmt);
+
+        const updatedProfile = {
+          ...profile,
+          points: newPoints,
+          wins: !isDraw && didIWin ? (profile.wins || 0) + 1 : (profile.wins || 0),
+          losses: !isDraw && !didIWin ? (profile.losses || 0) + 1 : (profile.losses || 0)
+        };
+
+        setUserData(updatedProfile);
+        saveLocalState({ userData: updatedProfile });
+
+        const histItem = {
+          id: `hist_${Date.now()}`,
+          matchId: currentMatch.matchId,
+          players: [activeUid, oppObj.uid],
+          winnerUid,
+          whiteName: currentMatch.white.username,
+          blackName: currentMatch.black.username,
+          wager: wagerAmt,
+          reason,
+          timestamp: Date.now()
+        };
+
+        setMatchHistory(prev => {
+          const nextList = [histItem, ...prev];
+          saveLocalState({ matchHistory: nextList });
+          return nextList;
+        });
+
+        if (fbReady && window.RewineFirebase && dbStatus === 'connected') {
+          try {
+            const { db, collection, doc, updateDoc, addDoc } = window.RewineFirebase;
+            if (!isDraw) {
+              await updateDoc(doc(db, 'rewine_users', activeUid), {
+                points: newPoints,
+                wins: updatedProfile.wins,
+                losses: updatedProfile.losses
+              }).catch(() => {});
+            }
+            await addDoc(collection(db, 'rewine_history'), histItem).catch(() => {});
+          } catch {}
+        }
+
+        setGameResultModal({
+          isDemo: false,
+          didIWin,
+          isDraw,
+          reason,
+          amount: wagerAmt,
+          opponent: oppObj.username
+        });
+      };
+
+      const handleResign = async () => {
+        if (!currentMatch || currentMatch.status !== 'active') return;
+        const activeUid = user?.uid || currentMatch.white.uid;
+        const oppUid = currentMatch.white.uid === activeUid ? currentMatch.black.uid : currentMatch.white.uid;
+        if (!currentMatch.isBot && fbReady && window.RewineFirebase && dbStatus === 'connected') {
+          const { db, doc, updateDoc } = window.RewineFirebase;
+          updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
+            status: 'finished',
+            winner: oppUid,
+            reason: 'প্রতিপক্ষ হার মেনে নিয়েছে (Resigned)'
+          }).catch(() => {});
+        }
+        handleGameOver(oppUid, 'আপনি হার মেনে নিয়েছেন (Resigned)');
+      };
+
+      const calculatedServiceFee = txType === 'withdraw' ? Number(((txAmount * WITHDRAW_FEE_PERCENT) / 100).toFixed(2)) : 0;
+      const calculatedNetBdt = txType === 'withdraw' ? Number((txAmount - calculatedServiceFee).toFixed(2)) : txAmount;
+
+      const handleWalletSubmit = async (e) => {
+        e.preventDefault();
+
+        if (accountMode === 'demo') {
+          showToast('ডেমো অ্যাকাউন্টের ৫০ পয়েন্ট উইথড্র বা অ্যাড করা যায় না! অরিজিনাল অ্যাকাউন্ট সিলেক্ট করুন।', 'error');
+          return;
+        }
+
+        const amt = Number(txAmount);
+        if (!amt || amt <= 0) {
+          showToast('সঠিক পয়েন্ট পরিমাণ লিখুন', 'error');
+          return;
+        }
+
+        if (!accountNumber.trim()) {
+          showToast('পেমেন্ট নম্বর লিখুন', 'error');
+          return;
+        }
+
+        if (txType === 'add' && !trxId.trim()) {
+          showToast('ট্রানজেকশন আইডি (TrxID) লিখুন', 'error');
+          return;
+        }
+
+        const activeUid = user?.uid || `guest_${Date.now().toString(36)}`;
+        const profile = userData || await ensureUserProfile(activeUid);
+
+        if (txType === 'withdraw' && amt > (profile.points || 0)) {
+          showToast('আপনার অরিজিনাল ওয়ালেটে পর্যাপ্ত পয়েন্ট নেই!', 'error');
+          return;
+        }
+
+        const newTxRecord = {
+          id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          uid: activeUid,
+          username: profile.username,
+          type: txType,
+          amount: amt,
+          serviceFeePercent: txType === 'withdraw' ? WITHDRAW_FEE_PERCENT : 0,
+          serviceFeePoints: calculatedServiceFee,
+          netBdtAmount: calculatedNetBdt,
+          rateText: '1 পয়েন্ট = ১ BDT',
+          method: paymentMethod,
+          accountNumber: accountNumber.trim(),
+          trxId: txType === 'add' ? trxId.trim() : 'N/A',
+          status: 'pending',
+          createdAtMs: Date.now()
+        };
+
+        let savedToCloud = false;
+        if (fbReady && window.RewineFirebase) {
+          try {
+            const { db, collection, doc, setDoc, getDoc, updateDoc, addDoc, serverTimestamp } = window.RewineFirebase;
+            const userRef = doc(db, 'rewine_users', activeUid);
+            const snap = await getDoc(userRef);
+            if (!snap.exists()) {
+              await setDoc(userRef, { ...profile, createdAt: serverTimestamp() });
+            }
+            const addedRef = await addDoc(collection(db, 'rewine_transactions'), newTxRecord);
+            newTxRecord.id = addedRef.id;
+            if (txType === 'withdraw') {
+              await updateDoc(userRef, { points: (profile.points || 0) - amt });
+            }
+            savedToCloud = true;
+            setDbStatus('connected');
+          } catch {
+            setDbStatus('local');
+          }
+        }
+
+        if (txType === 'withdraw') {
+          const updatedProfile = { ...profile, points: (profile.points || 0) - amt };
+          setUserData(updatedProfile);
+          saveLocalState({ userData: updatedProfile });
+        }
+
+        setUserTransactions(prev => {
+          const exists = prev.some(item => item.id === newTxRecord.id);
+          const nextList = exists ? prev : [newTxRecord, ...prev];
+          saveLocalState({ userTransactions: nextList });
+          return nextList;
+        });
+
+        setAccountNumber('');
+        setTrxId('');
+        showToast(
+          txType === 'add'
+            ? `অ্যাড পয়েন্ট রিকোয়েস্ট (${amt} PTS) জমা হয়েছে!${savedToCloud ? ' (ডাটাবেজ)' : ' (শুধু এই ডিভাইসে — সার্ভারে সেভ হয়নি)'}`
+            : `উইথড্র রিকোয়েস্ট (${amt} PTS → নেট ${calculatedNetBdt} BDT) জমা হয়েছে!`
+        );
+      };
+
+      const handleAdminTxAction = async (tx, action) => {
+        try {
+          if (fbReady && window.RewineFirebase && dbStatus === 'connected') {
+            const { db, doc, getDoc, updateDoc } = window.RewineFirebase;
+            await updateDoc(doc(db, 'rewine_transactions', tx.id), { status: action }).catch(() => {});
+
+            const targetUserRef = doc(db, 'rewine_users', tx.uid);
+            const targetSnap = await getDoc(targetUserRef).catch(() => null);
+            if (targetSnap && targetSnap.exists()) {
+              const currentPts = targetSnap.data().points || 0;
+              if (tx.type === 'add' && action === 'approved') {
+                await updateDoc(targetUserRef, { points: currentPts + Number(tx.amount) }).catch(() => {});
+              } else if (tx.type === 'withdraw' && action === 'rejected') {
+                await updateDoc(targetUserRef, { points: currentPts + Number(tx.amount) }).catch(() => {});
+              }
+            }
+          }
+
+          setAllTransactions(prev => prev.map(item => item.id === tx.id ? { ...item, status: action } : item));
+          setUserTransactions(prev => {
+            const updated = prev.map(item => item.id === tx.id ? { ...item, status: action } : item);
+            saveLocalState({ userTransactions: updated });
+            return updated;
+          });
+
+          if (userData && tx.uid === userData.uid) {
+            const delta = tx.type === 'add' && action === 'approved'
+              ? Number(tx.amount)
+              : tx.type === 'withdraw' && action === 'rejected'
+              ? Number(tx.amount)
+              : 0;
+            if (delta !== 0) {
+              const nextProfile = { ...userData, points: (userData.points || 0) + delta };
+              setUserData(nextProfile);
+              saveLocalState({ userData: nextProfile });
+            }
+          }
+
+          showToast(`রিকোয়েস্ট সফলভাবে ${action === 'approved' ? 'Approved' : 'Rejected'} করা হয়েছে!`);
+        } catch {
+          showToast('অ্যাডমিন অ্যাকশন ব্যর্থ হয়েছে', 'error');
+        }
+      };
+
+      const handleAdminDirectPointsUpdate = async (targetUid) => {
+        const val = editingPoints[targetUid];
+        if (val === undefined || val === '') return;
+        const numVal = Number(val);
+        try {
+          if (fbReady && window.RewineFirebase && dbStatus === 'connected') {
+            const { db, doc, updateDoc } = window.RewineFirebase;
+            await updateDoc(doc(db, 'rewine_users', targetUid), { points: numVal }).catch(() => {});
+          }
+          setAllUsers(prev => prev.map(u => u.id === targetUid ? { ...u, points: numVal } : u));
+          if (userData && targetUid === userData.uid) {
+            const nextProfile = { ...userData, points: numVal };
+            setUserData(nextProfile);
+            saveLocalState({ userData: nextProfile });
+          }
+          showToast('ডাটাবেজ থেকে ইউজারের পয়েন্ট আপডেট হয়েছে!');
+        } catch {
+          showToast('পয়েন্ট আপডেট ব্যর্থ হয়েছে', 'error');
+        }
+      };
+
+      const handleProfileSave = async (e) => {
+        e.preventDefault();
+        const activeUid = user?.uid || userData?.uid || `guest_${Date.now().toString(36)}`;
+        const nextUsername = editUsername.trim() || userData?.username || `Player_${activeUid.slice(0, 5).toUpperCase()}`;
+        const nextEmail = editEmail.trim() || userData?.email || '';
+        const nextAvatar = editAvatar.trim() || userData?.avatar || makePresetAvatar(AVATAR_PRESETS[0]);
+
+        let nextPasswordHash = userData?.passwordHash || '';
+        if (editPassword.trim()) {
+          if (editPassword.trim().length < 6) {
+            showToast('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে!', 'error');
+            return;
+          }
+          nextPasswordHash = await hashString(editPassword.trim());
+        }
+
+        const updatedProfile = {
+          ...(userData || { uid: activeUid, points: 0, wins: 0, losses: 0 }),
+          uid: activeUid,
+          username: nextUsername,
+          email: nextEmail,
+          hasPassword: Boolean(nextPasswordHash),
+          ...(nextPasswordHash ? { passwordHash: nextPasswordHash } : {}),
+          avatar: nextAvatar,
+          lastActive: Date.now()
+        };
+
+        setUserData(updatedProfile);
+        setEditPassword('');
+        saveLocalState({ user: { uid: activeUid }, userData: updatedProfile });
+
+        if (fbReady && window.RewineFirebase) {
+          try {
+            const { db, doc, getDoc, setDoc, updateDoc, serverTimestamp } = window.RewineFirebase;
+            const ref = doc(db, 'rewine_users', activeUid);
+            const snap = await getDoc(ref);
+            const payload = {
+              username: nextUsername,
+              email: nextEmail,
+              hasPassword: Boolean(nextPasswordHash),
+              ...(nextPasswordHash ? { passwordHash: nextPasswordHash } : {}),
+              avatar: nextAvatar,
+              lastActive: Date.now()
+            };
+            if (snap.exists()) {
+              await updateDoc(ref, payload);
+            } else {
+              await setDoc(ref, { ...updatedProfile, createdAt: serverTimestamp() });
+            }
+            setDbStatus('connected');
+          } catch {
+            setDbStatus('local');
+          }
+        }
+        showToast('প্রোফাইল, ইমেইল ও পাসওয়ার্ড সফলভাবে সেভ হয়েছে!');
+      };
+
+      const handleImageUpload = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onloadend = () => setEditAvatar(reader.result);
+        reader.readAsDataURL(file);
+      };
+
+      const copyReceiverNumber = () => {
+        const num = RECEIVER_NUMBERS[paymentMethod] || '';
+        if (navigator.clipboard && num) {
+          navigator.clipboard.writeText(num).catch(() => {});
+        }
+        showToast(`কপি হয়েছে: ${num}`);
+      };
+
+      const formatTime = (sec) => {
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return `${m}:${s < 10 ? '0' : ''}${s}`;
+      };
+
+      const activeBalance = accountMode === 'demo' ? demoPoints : (userData?.points ?? 0);
+      const headerAvatar = userData?.avatar || editAvatar || makePresetAvatar(AVATAR_PRESETS[0]);
+
+      return (
+        <div className="min-h-screen bg-[#070B14] text-slate-100">
+          {toast && (
+            <div className={`fixed top-5 right-5 z-50 px-5 py-3.5 rounded-2xl shadow-2xl border backdrop-blur-md text-sm font-bold ${
+              toast.type === 'error'
+                ? 'bg-rose-950/95 border-rose-500/40 text-rose-200'
+                : 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
+            }`}>
+              {toast.msg}
+            </div>
+          )}
+
+          {showAdminPinModal && (
+            <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+              <div className="bg-slate-900 border border-emerald-500/30 rounded-3xl p-7 max-w-sm w-full shadow-2xl">
+                <h3 className="text-xl font-black text-white">অ্যাডমিন কনসোল অ্যাক্সেস</h3>
+                <p className="text-xs text-slate-400 mt-1 mb-5">সিকিউর অ্যাডমিন পাসওয়ার্ড দিন</p>
+                <form onSubmit={handleAdminPinSubmit} className="space-y-4">
+                  <input
+                    type="password"
+                    value={adminPinInput}
+                    onChange={(e) => setAdminPinInput(e.target.value)}
+                    placeholder="••••"
+                    autoFocus
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-center text-xl tracking-[0.5em] font-black text-emerald-400 focus:outline-none focus:border-emerald-500"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { setShowAdminPinModal(false); setAdminPinInput(''); }}
+                      className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-sm"
+                    >
+                      বাতিল
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm"
+                    >
+                      প্রবেশ করুন
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          <header className="sticky top-0 z-40 bg-slate-950/90 backdrop-blur-xl border-b border-slate-800/80">
+            <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
+              <div onClick={handleLogoSecretClick} className="flex items-center gap-3 cursor-pointer select-none shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#739552] to-emerald-600 flex items-center justify-center shadow-lg">
+                  <ChessPieceSVG piece="wK" className="w-7 h-7" />
+                </div>
+                <div>
+                  <h1 className="text-xl font-black tracking-wider text-white">REWINE</h1>
+                  <p className="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold">রিওয়াইন দাবা এরিনা</p>
+                </div>
+              </div>
+
+              <nav className="hidden md:flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
+                {[
+                  { id: 'lobby', label: 'হোম ও বোর্ড' },
+                  { id: 'wallet', label: 'ওয়ালেট' },
+                  { id: 'history', label: 'গেম হিস্টরি' },
+                  { id: 'profile', label: 'প্রোফাইল' },
+                  ...(isAdminUnlocked ? [{ id: 'admin', label: 'এডমিন প্যানেল' }] : [])
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => setActiveTab(item.id)}
+                    className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${
+                      activeTab === item.id ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </nav>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextLanguage = language === 'bn' ? 'en' : 'bn';
+                    setLanguage(nextLanguage);
+                    if (window.setRewineLanguage) window.setRewineLanguage(nextLanguage);
+                  }}
+                  className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black border border-indigo-400/30"
+                  aria-label="Switch language"
+                >
+                  {language === 'bn' ? 'English' : 'বাংলা'}
+                </button>
+                <div className="hidden sm:flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1">
+                  <button
+                    onClick={() => setAccountMode('real')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                      accountMode === 'real' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                    }`}
+                  >
+                    অরিজিনাল
+                  </button>
+                  <button
+                    onClick={() => setAccountMode('demo')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                      accountMode === 'demo' ? 'bg-amber-400 text-slate-950' : 'text-slate-400'
+                    }`}
+                  >
+                    ডেমো (৫০)
+                  </button>
+                </div>
+
+                <div
+                  onClick={() => setActiveTab('wallet')}
+                  className={`cursor-pointer px-3 py-1.5 rounded-xl border text-xs font-black ${
+                    accountMode === 'demo'
+                      ? 'bg-amber-500/10 border-amber-500/40 text-amber-300'
+                      : 'bg-slate-900 border-emerald-500/30 text-emerald-300'
+                  }`}
+                >
+                  ⚡ {activeBalance} {accountMode === 'demo' ? 'DEMO' : 'PTS'}
+                </div>
+
+                <button
+                  onClick={() => setActiveTab('profile')}
+                  title="প্রোফাইল ও ডাটাবেজ কানেকশন"
+                  className="relative flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 transition-all shrink-0"
+                >
+                  <div className="relative">
+                    <img
+                      src={headerAvatar}
+                      alt="Profile"
+                      className="w-7 h-7 rounded-lg object-cover bg-slate-800"
+                    />
+                    <span
+                      className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-slate-900 ${
+                        dbStatus === 'connected'
+                          ? 'bg-emerald-400'
+                          : dbStatus === 'connecting'
+                          ? 'bg-amber-400 animate-pulse'
+                          : 'bg-sky-400'
+                      }`}
+                    />
+                  </div>
+                  <span className="hidden lg:inline text-xs font-bold text-slate-200 max-w-[90px] truncate">
+                    {userData?.username || 'প্রোফাইল'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="md:hidden flex items-center justify-around border-t border-slate-800/80 bg-slate-950 py-2 px-1">
+              {[
+                { id: 'lobby', label: 'হোম' },
+                { id: 'wallet', label: 'ওয়ালেট' },
+                { id: 'history', label: 'হিস্টরি' },
+                { id: 'profile', label: 'প্রোফাইল' },
+                ...(isAdminUnlocked ? [{ id: 'admin', label: 'এডমিন' }] : [])
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                    activeTab === item.id ? 'text-emerald-400 bg-emerald-500/10' : 'text-slate-500'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </header>
+
+          <main className="max-w-7xl mx-auto px-4 py-6">
+            {activeTab === 'lobby' && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                <div className="lg:col-span-7 bg-gradient-to-br from-slate-900 via-[#0d1812] to-slate-950 border border-[#739552]/40 rounded-3xl p-5 sm:p-6 shadow-2xl">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <div>
+                      <span className="inline-block px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold mb-1">
+                        ● লাইভ ইন্টারেক্টিভ দাবা বোর্ড
+                      </span>
+                      <h2 className="text-xl sm:text-2xl font-black text-white">হোম পেজেই খেলুন বা পয়েন্ট বাজি ধরুন</h2>
+                    </div>
+                    <button
+                      onClick={resetHomeBoard}
+                      className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 border border-slate-700"
+                    >
+                      ↺ বোর্ড রিসেট
+                    </button>
+                  </div>
+
+                  <div className="mb-3 px-4 py-2 rounded-xl bg-slate-950/90 border border-[#739552]/30 flex items-center justify-between text-xs">
+                    <span className="font-bold text-emerald-300">{homeStatus}</span>
+                    <span className="text-slate-400">১ পয়েন্ট = ১ BDT</span>
+                  </div>
+
+                  <div className="aspect-square w-full max-w-[490px] mx-auto rounded-2xl overflow-hidden border-4 border-[#4b6334] shadow-[0_0_50px_rgba(115,149,82,0.25)] grid grid-cols-8 grid-rows-8">
+                    {homeBoard.map((row, r) =>
+                      row.map((piece, c) => {
+                        const isLight = (r + c) % 2 === 0;
+                        const isSelected = homeSelected && homeSelected[0] === r && homeSelected[1] === c;
+                        const isValidTarget = homeValidMoves.some(([vr, vc]) => vr === r && vc === c);
+
+                        return (
+                          <div
+                            key={`${r}-${c}`}
+                            onClick={() => handleHomeSquareClick(r, c)}
+                            className={`relative flex items-center justify-center cursor-pointer select-none ${
+                              isLight ? 'bg-[#ebecd0]' : 'bg-[#739552]'
+                            } ${isSelected ? '!bg-yellow-300/90 ring-inset ring-4 ring-amber-500' : ''}`}
+                          >
+                            {c === 0 && (
+                              <span className={`absolute top-0.5 left-1 text-[10px] font-black ${isLight ? 'text-[#739552]' : 'text-[#ebecd0]'}`}>
+                                {8 - r}
+                              </span>
+                            )}
+                            {r === 7 && (
+                              <span className={`absolute bottom-0.5 right-1 text-[10px] font-black ${isLight ? 'text-[#739552]' : 'text-[#ebecd0]'}`}>
+                                {String.fromCharCode(97 + c)}
+                              </span>
+                            )}
+                            {isValidTarget && (
+                              <div className={`absolute z-10 rounded-full ${
+                                piece ? 'w-full h-full border-4 border-rose-500/80 bg-rose-500/20' : 'w-3.5 h-3.5 bg-slate-900/35'
+                              }`} />
+                            )}
+                            <ChessPieceSVG piece={piece} className="w-[88%] h-[88%] z-20" />
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 space-y-6">
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl">
+                    <div className="flex items-center justify-between mb-3">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-400">অ্যাকাউন্ট মোড</span>
+                      <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[11px] font-bold">
+                        ● {onlineCount} অনলাইন
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        onClick={() => setAccountMode('real')}
+                        className={`p-3.5 rounded-2xl border text-left ${
+                          accountMode === 'real' ? 'bg-emerald-500/15 border-emerald-500' : 'bg-slate-950 border-slate-800'
+                        }`}
+                      >
+                        <span className="text-xs font-black text-emerald-400 block">অরিজিনাল অ্যাকাউন্ট</span>
+                        <p className="text-xl font-black text-white mt-0.5">{userData?.points ?? 0} PTS</p>
+                        <p className="text-[11px] text-slate-400">ডিফল্ট ০ PTS • উইথড্রযোগ্য</p>
+                      </button>
+
+                      <button
+                        onClick={() => setAccountMode('demo')}
+                        className={`p-3.5 rounded-2xl border text-left ${
+                          accountMode === 'demo' ? 'bg-amber-500/15 border-amber-400' : 'bg-slate-950 border-slate-800'
+                        }`}
+                      >
+                        <span className="text-xs font-black text-amber-400 block">ডেমো অ্যাকাউন্ট</span>
+                        <p className="text-xl font-black text-white mt-0.5">{demoPoints} PTS</p>
+                        <p className="text-[11px] text-amber-300/80">ফ্রি ৫০ PTS • উইথড্র হবে না</p>
+                      </button>
+                    </div>
+
+                    {accountMode === 'demo' && (
+                      <div className="mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-amber-200">
+                          ডেমো অ্যাকাউন্টের ৫০ পয়েন্ট শুধু প্র্যাকটিসের জন্য, এটি মূল ওয়ালেটে যোগ বা উইথড্র হবে না।
+                        </p>
+                        <button
+                          onClick={() => { setDemoPoints(50); showToast('ডেমো ব্যালেন্স ৫০ পয়েন্টে রিসেট হয়েছে!'); }}
+                          className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-black text-[11px]"
+                        >
+                          ৫০ রিসেট
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="font-bold text-white">⚔️ ম্যাচ শুরু করুন</h3>
+                      <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${
+                        accountMode === 'demo' ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'
+                      }`}>
+                        {accountMode === 'demo' ? 'ডেমো মোড' : 'রিয়েল পয়েন্ট মোড'}
+                      </span>
+                    </div>
+
+                    <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 mb-5">
+                      <div className="flex items-center justify-between mb-3">
+                        <button
+                          onClick={() => setWager(prev => Math.max(1, prev - 5))}
+                          disabled={isSearching}
+                          className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700 text-xl font-black text-white"
+                        >
+                          -
+                        </button>
+                        <div className="text-center">
+                          <span className="text-3xl font-black text-emerald-400">{wager}</span>
+                          <span className="text-xs font-bold text-slate-500 block">পয়েন্ট বাজি (= {wager} BDT)</span>
+                        </div>
+                        <button
+                          onClick={() => setWager(prev => Math.min(Math.max(1, activeBalance), prev + 5))}
+                          disabled={isSearching}
+                          className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700 text-xl font-black text-white"
+                        >
+                          +
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-2">
+                        {[1, 5, 10, 25].map((preset) => (
+                          <button
+                            key={preset}
+                            onClick={() => setWager(preset)}
+                            disabled={isSearching}
+                            className={`py-1.5 rounded-lg text-xs font-bold ${
+                              wager === preset ? 'bg-emerald-500 text-slate-950' : 'bg-slate-900 text-slate-400 border border-slate-800'
+                            }`}
+                          >
+                            {preset} PTS
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {!isSearching ? (
+                      <div className="space-y-3">
+                        <button
+                          onClick={startMatchmaking}
+                          className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#739552] to-emerald-500 text-slate-950 font-black text-base shadow-lg"
+                        >
+                          {accountMode === 'demo' ? 'ডেমো ম্যাচ শুরু করুন' : 'অটো ম্যাচ খুঁজুন (Online)'}
+                        </button>
+                        <button
+                          onClick={() => startInstantBotMatch(accountMode === 'demo')}
+                          className="w-full py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm border border-slate-700"
+                        >
+                          তাৎক্ষণিক খেলুন (AI গ্র্যান্ডমাস্টার)
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="bg-emerald-950/40 border border-emerald-500/30 rounded-2xl p-4 text-center space-y-3">
+                        <p className="text-emerald-400 font-bold text-sm">প্রতিপক্ষ খোঁজা হচ্ছে... ({searchTimer}s)</p>
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => startInstantBotMatch(false)}
+                            className="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs"
+                          >
+                            এখনই AI এর সাথে খেলুন
+                          </button>
+                          <button
+                            onClick={cancelMatchmaking}
+                            className="px-4 py-2 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold text-xs"
+                          >
+                            বাতিল
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center">
+                      <p className="text-[11px] text-slate-400">মোট জয়</p>
+                      <p className="text-xl font-black text-emerald-400 mt-0.5">{userData?.wins ?? 0}</p>
+                    </div>
+                    <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center">
+                      <p className="text-[11px] text-slate-400">মোট পরাজয়</p>
+                      <p className="text-xl font-black text-rose-400 mt-0.5">{userData?.losses ?? 0}</p>
+                    </div>
+                    <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center">
+                      <p className="text-[11px] text-slate-400">উইথড্র ফি</p>
+                      <p className="text-xl font-black text-amber-400 mt-0.5">১৮%</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'game' && (
+              <div className="max-w-4xl mx-auto">
+                {!currentMatch ? (
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-12 text-center space-y-4">
+                    <h3 className="text-xl font-bold text-white">বর্তমানে কোনো ম্যাচ চলছে না</h3>
+                    <button
+                      onClick={() => setActiveTab('lobby')}
+                      className="px-6 py-3 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm"
+                    >
+                      হোম বোর্ডে ফিরে যান
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                    <div className="lg:col-span-8 flex flex-col items-center">
+                      <div className="w-full max-w-[520px] flex items-center justify-between bg-slate-900 border border-slate-800 px-4 py-3 rounded-2xl mb-3">
+                        <div className="flex items-center gap-3">
+                          <img src={currentMatch.black.avatar} alt="Opponent" className="w-10 h-10 rounded-xl bg-slate-800" />
+                          <div>
+                            <p className="font-bold text-sm text-white">{currentMatch.black.username}</p>
+                            <p className="text-xs text-slate-400">বাজি: {currentMatch.wager} {currentMatch.isDemo ? 'DEMO PTS' : 'PTS'}</p>
+                          </div>
+                        </div>
+                        <div className={`px-3 py-1.5 rounded-xl font-mono font-black text-base ${
+                          currentMatch.turn === 'b' ? 'bg-amber-400 text-slate-950' : 'bg-slate-950 text-slate-400'
+                        }`}>
+                          {formatTime(blackTime)}
+                        </div>
+                      </div>
+
+                      <div className="aspect-square w-full max-w-[520px] rounded-2xl overflow-hidden border-4 border-[#4b6334] shadow-[0_0_50px_rgba(115,149,82,0.25)] grid grid-cols-8 grid-rows-8">
+                        {currentMatch.board.map((row, r) =>
+                          row.map((piece, c) => {
+                            const isLight = (r + c) % 2 === 0;
+                            const isSelected = selectedSquare && selectedSquare[0] === r && selectedSquare[1] === c;
+                            const isValidTarget = validMoves.some(([vr, vc]) => vr === r && vc === c);
+
+                            return (
+                              <div
+                                key={`${r}-${c}`}
+                                onClick={() => handleSquareClick(r, c)}
+                                className={`relative flex items-center justify-center cursor-pointer select-none ${
+                                  isLight ? 'bg-[#ebecd0]' : 'bg-[#739552]'
+                                } ${isSelected ? '!bg-yellow-300/90 ring-inset ring-4 ring-amber-500' : ''}`}
+                              >
+                                {isValidTarget && (
+                                  <div className={`absolute z-10 rounded-full ${
+                                    piece ? 'w-full h-full border-4 border-rose-500/80 bg-rose-500/20' : 'w-4 h-4 bg-slate-900/35'
+                                  }`} />
+                                )}
+                                <ChessPieceSVG piece={piece} className="w-[90%] h-[90%] z-20" />
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <div className="w-full max-w-[520px] flex items-center justify-between bg-slate-900 border border-emerald-500/30 px-4 py-3 rounded-2xl mt-3">
+                        <div className="flex items-center gap-3">
+                          <img src={currentMatch.white.avatar} alt="You" className="w-10 h-10 rounded-xl bg-slate-800" />
+                          <div>
+                            <p className="font-bold text-sm text-white">{currentMatch.white.username}</p>
+                            <p className="text-xs text-emerald-400">{currentMatch.turn === 'w' ? 'আপনার চাল দিন...' : 'প্রতিপক্ষের চালের অপেক্ষা...'}</p>
+                          </div>
+                        </div>
+                        <div className={`px-3 py-1.5 rounded-xl font-mono font-black text-base ${
+                          currentMatch.turn === 'w' ? 'bg-emerald-400 text-slate-950' : 'bg-slate-950 text-slate-400'
+                        }`}>
+                          {formatTime(whiteTime)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-5">
+                      <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4 text-center">
+                        <p className="text-xs uppercase font-bold text-slate-300">মোট প্রাইজ পুল</p>
+                        <p className="text-3xl font-black text-emerald-400 mt-1">{currentMatch.wager * 2} PTS</p>
+                      </div>
+                      {currentMatch.status === 'active' ? (
+                        <button
+                          onClick={handleResign}
+                          className="w-full py-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-bold text-sm"
+                        >
+                          হার মানুন (Resign)
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => setActiveTab('lobby')}
+                          className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm"
+                        >
+                          হোম বোর্ডে ফিরুন
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {gameResultModal && (
+                  <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+                    <div className="bg-slate-900 border border-slate-700 rounded-3xl p-8 max-w-md w-full text-center space-y-5 shadow-2xl">
+                      <h3 className="text-2xl font-black text-white">
+                        {gameResultModal.isDraw
+                          ? 'ম্যাচ ড্র হয়েছে!'
+                          : gameResultModal.didIWin
+                          ? 'অভিনন্দন! আপনি জিতেছেন'
+                          : 'আপনি হেরে গেছেন'}
+                      </h3>
+                      <p className="text-sm text-slate-400">{gameResultModal.reason}</p>
+                      {!gameResultModal.isDraw && (
+                        <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800">
+                          <p className="text-2xl font-black text-emerald-400">
+                            {gameResultModal.didIWin ? `+${gameResultModal.amount}` : `-${gameResultModal.amount}`} PTS
+                          </p>
+                        </div>
+                      )}
+                      <button
+                        onClick={() => {
+                          setGameResultModal(null);
+                          setCurrentMatch(null);
+                          setActiveTab('lobby');
+                        }}
+                        className="w-full py-3.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-sm"
+                      >
+                        হোমে ফিরে যান
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'wallet' && (
+              <div className="max-w-4xl mx-auto space-y-6">
+                <div className="bg-gradient-to-r from-emerald-900/40 via-slate-900 to-slate-900 border border-emerald-500/30 rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2 mb-1">
+                      <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">অরিজিনাল ওয়ালেট ব্যালেন্স</p>
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-black">
+                        1 পয়েন্ট = ১ BDT
+                      </span>
+                    </div>
+                    <h2 className="text-4xl font-black text-white mt-1">
+                      {userData?.points ?? 0} <span className="text-lg text-emerald-400">PTS</span>
+                      <span className="text-base font-bold text-slate-400 ml-2">(= {userData?.points ?? 0} BDT)</span>
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-1.5">
+                      উইথড্র করলে মোট পয়েন্ট থেকে <span className="text-amber-400 font-bold">১৮% সার্ভিস কস্ট</span> মাইনাস হবে। ডেমো অ্যাকাউন্টের ৫০ পয়েন্ট উইথড্রযোগ্য নয়।
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setTxType('add')}
+                      className={`px-4 py-2.5 rounded-xl font-bold text-sm ${
+                        txType === 'add' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      পয়েন্ট অ্যাড
+                    </button>
+                    <button
+                      onClick={() => setTxType('withdraw')}
+                      className={`px-4 py-2.5 rounded-xl font-bold text-sm ${
+                        txType === 'withdraw' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      উইথড্র
+                    </button>
+                  </div>
+                </div>
+
+                {txType === 'add' && (
+                  <div className="bg-slate-900/90 border border-emerald-500/30 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold text-emerald-400">{paymentMethod} রিসিভার নম্বর / অ্যাড্রেস</p>
+                      <p className="text-base font-black text-white mt-0.5">{RECEIVER_NUMBERS[paymentMethod]}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={copyReceiverNumber}
+                      className="px-4 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold shrink-0"
+                    >
+                      নম্বর কপি করুন
+                    </button>
+                  </div>
+                )}
+
+                <form onSubmit={handleWalletSubmit} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-lg font-bold text-white">
+                      {txType === 'add' ? 'নতুন পয়েন্ট অ্যাড রিকোয়েস্ট' : 'পয়েন্ট উইথড্র রিকোয়েস্ট (১৮% সার্ভিস কস্ট)'}
+                    </h3>
+                    <span className="text-xs font-bold text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-lg">
+                      1 পয়েন্ট = ১ BDT
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 mb-1.5">পয়েন্টের পরিমাণ (1 পয়েন্ট = ১ BDT)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={txAmount}
+                        onChange={(e) => setTxAmount(Number(e.target.value))}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold"
+                        required
+                      />
+                      {txType === 'add' ? (
+                        <p className="text-[11px] text-emerald-400 mt-1 font-semibold">সর্বমোট পেমেন্ট: {txAmount || 0} BDT</p>
+                      ) : (
+                        <div className="mt-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1 text-xs">
+                          <div className="flex justify-between text-slate-300">
+                            <span>উইথড্র পয়েন্ট:</span>
+                            <span className="font-bold">{txAmount || 0} PTS</span>
+                          </div>
+                          <div className="flex justify-between text-rose-400">
+                            <span>সার্ভিস কস্ট (১৮%):</span>
+                            <span className="font-bold">-{calculatedServiceFee} PTS</span>
+                          </div>
+                          <div className="flex justify-between text-emerald-400 font-black pt-1 border-t border-amber-500/20">
+                            <span>আপনি পাবেন (নেট BDT):</span>
+                            <span>{calculatedNetBdt} BDT</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 mb-1.5">পেমেন্ট মাধ্যম</label>
+                      <select
+                        value={paymentMethod}
+                        onChange={(e) => setPaymentMethod(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold"
+                      >
+                        <option value="bKash">bKash (বিকাশ)</option>
+                        <option value="Nagad">Nagad (নগদ)</option>
+                        <option value="Rocket">Rocket (রকেট)</option>
+                        <option value="Binance / RedotPay">Binance / RedotPay</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 mb-1.5">
+                        {txType === 'add' ? 'যে নম্বর থেকে টাকা পাঠিয়েছেন' : 'আপনার পার্সোনাল নম্বর'}
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="01XXXXXXXXX"
+                        value={accountNumber}
+                        onChange={(e) => setAccountNumber(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white"
+                        required
+                      />
+                    </div>
+
+                    {txType === 'add' && (
+                      <div>
+                        <label className="block text-xs font-bold text-slate-400 mb-1.5">ট্রানজেকশন আইডি (TrxID)</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 9H7G6F5D"
+                          value={trxId}
+                          onChange={(e) => setTrxId(e.target.value)}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white"
+                          required
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <button type="submit" className="px-6 py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm">
+                    {txType === 'add'
+                      ? `অ্যাড পয়েন্ট রিকোয়েস্ট পাঠান (${txAmount} PTS)`
+                      : `উইথড্র রিকোয়েস্ট পাঠান (পাবেন ${calculatedNetBdt} BDT)`}
+                  </button>
+                </form>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                  <h3 className="text-lg font-bold text-white mb-4">আপনার ওয়ালেট রিকোয়েস্ট স্ট্যাটাস</h3>
+                  {userTransactions.length === 0 ? (
+                    <p className="text-sm text-slate-500 text-center py-6">এখনও কোনো রিকোয়েস্ট তৈরি করা হয়নি।</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {userTransactions.map((tx) => (
+                        <div key={tx.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950 border border-slate-800 p-4 rounded-2xl">
+                          <div>
+                            <p className="font-bold text-sm text-white">
+                              {tx.type === 'add'
+                                ? `পয়েন্ট অ্যাড (+${tx.amount} PTS)`
+                                : `উইথড্র (${tx.amount} PTS → নেট ${tx.netBdtAmount ?? tx.amount} BDT)`}
+                            </p>
+                            <p className="text-xs text-slate-400">
+                              {tx.method} • {tx.accountNumber} {tx.trxId && tx.trxId !== 'N/A' ? `• Trx: ${tx.trxId}` : ''}
+                            </p>
+                          </div>
+                          <span className={`px-3 py-1 rounded-full text-xs font-bold w-fit ${
+                            tx.status === 'pending'
+                              ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                              : tx.status === 'approved'
+                              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                              : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                          }`}>
+                            {tx.status === 'pending' ? 'পেন্ডিং (Pending)' : tx.status === 'approved' ? 'অ্যাপ্রুভড (Approved)' : 'বাতিল (Rejected)'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'history' && (
+              <div className="max-w-4xl mx-auto bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                <h2 className="text-xl font-black text-white mb-4">গেম হিস্টরি (Win / Loss)</h2>
+                {matchHistory.length === 0 ? (
+                  <p className="text-sm text-slate-500 text-center py-10">এখনও কোনো অরিজিনাল ম্যাচ খেলা হয়নি।</p>
+                ) : (
+                  <div className="space-y-3">
+                    {matchHistory.map((m) => {
+                      const activeUid = user?.uid || userData?.uid;
+                      const isWin = m.winnerUid === activeUid;
+                      const isDraw = m.winnerUid === 'draw';
+                      return (
+                        <div key={m.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 p-4 rounded-2xl">
+                          <div>
+                            <p className="font-bold text-sm text-white">{m.whiteName} vs {m.blackName}</p>
+                            <p className="text-xs text-slate-400">{m.reason}</p>
+                          </div>
+                          <span className={`px-3 py-1 rounded-lg text-xs font-black ${
+                            isDraw ? 'bg-slate-800 text-slate-300' : isWin ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
+                          }`}>
+                            {isDraw ? 'DRAW' : isWin ? `WON +${m.wager} PTS` : `LOST -${m.wager} PTS`}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'profile' && (
+              <div className="max-w-xl mx-auto space-y-6">
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className={`w-2.5 h-2.5 rounded-full ${
+                        dbStatus === 'connected' ? 'bg-emerald-400' : dbStatus === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-sky-400'
+                      }`} />
+                      <h3 className="text-sm font-black text-white">
+                        {dbStatus === 'connected'
+                          ? 'Firestore ডাটাবেজ কানেক্টেড'
+                          : dbStatus === 'connecting'
+                          ? 'ডাটাবেজে কানেক্ট হচ্ছে...'
+                          : 'লোকাল স্টোরেজ সিঙ্ক সক্রিয়'}
+                      </h3>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-1 font-mono break-all">
+                      UID: {userData?.uid || user?.uid || 'Initializing...'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleManualDbConnect}
+                    className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shrink-0"
+                  >
+                    ডাটাবেজ কানেক্ট / সিঙ্ক
+                  </button>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8">
+                  <h2 className="text-xl font-black text-white mb-2">প্রোফাইল সেটিংস</h2>
+                  <p className="text-xs text-slate-400 mb-6">Wallet request email alerts are sent to the site owner after Firebase Trigger Email is configured.</p>
+                  <form onSubmit={handleProfileSave} className="space-y-6">
+                    <div className="flex flex-col items-center gap-4">
+                      <img
+                        src={editAvatar || userData?.avatar || makePresetAvatar(AVATAR_PRESETS[0])}
+                        alt="Profile"
+                        className="w-24 h-24 rounded-2xl object-cover border-2 border-emerald-500 bg-slate-800"
+                      />
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {AVATAR_PRESETS.map((preset) => {
+                          const dataUrl = makePresetAvatar(preset);
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setEditAvatar(dataUrl)}
+                              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5"
+                            >
+                              <span>{preset.symbol}</span>
+                              <span>{preset.label}</span>
+                            </button>
+                          );
+                        })}
+                        <label className="cursor-pointer px-4 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-bold text-emerald-300 border border-emerald-500/30">
+                          ছবি আপলোড
+                          <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 mb-1.5">ইউজারনেম (Username)</label>
+                      <input
+                        type="text"
+                        value={editUsername}
+                        onChange={(e) => setEditUsername(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 mb-1.5">ইমেইল (Email)</label>
+                      <input
+                        type="email"
+                        value={editEmail}
+                        onChange={(e) => setEditEmail(e.target.value)}
+                        placeholder="example@email.com"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 mb-1.5">
+                        পাসওয়ার্ড (Password) {userData?.hasPassword ? '• সেট করা আছে' : ''}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showProfilePassword ? 'text' : 'password'}
+                          value={editPassword}
+                          onChange={(e) => setEditPassword(e.target.value)}
+                          placeholder={userData?.hasPassword ? 'নতুন পাসওয়ার্ড লিখুন (পরিবর্তন করতে)' : 'কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন'}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 pr-16 text-white font-bold focus:outline-none focus:border-emerald-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowProfilePassword(prev => !prev)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-400 hover:text-emerald-300"
+                        >
+                          {showProfilePassword ? 'Hide' : 'Show'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button type="submit" className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm">
+                      প্রোফাইল সেভ করুন
+                    </button>
+                  </form>
+                </div>
+
+                <form onSubmit={handleConnectByIdOrName} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-3">
+                  <h3 className="text-sm font-black text-white">বিদ্যমান ডাটাবেজ ইউজারনেম বা UID কানেক্ট করুন</h3>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={connectInput}
+                      onChange={(e) => setConnectInput(e.target.value)}
+                      placeholder="Username অথবা Firebase UID লিখুন"
+                      className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-bold text-xs shrink-0"
+                    >
+                      কানেক্ট
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {activeTab === 'admin' && isAdminUnlocked && (
+              <div className="space-y-8">
+                <div className="bg-slate-900 border border-indigo-500/30 rounded-3xl p-6 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-2xl font-black text-white">রিওয়াইন (Rewine) এডমিন কন্ট্রোল প্যানেল</h2>
+                    <p className="text-xs text-slate-400 mt-1">রিকোয়েস্ট অ্যাপ্রুভ/রিজেক্ট এবং ডাটাবেজ পয়েন্ট কন্ট্রোল</p>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setIsAdminUnlocked(false);
+                      setActiveTab('lobby');
+                      window.history.replaceState(null, '', window.location.pathname);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold"
+                  >
+                    লক করুন
+                  </button>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                  <h3 className="text-lg font-bold text-white mb-4">ইউজার পেমেন্ট ও উইথড্র রিকোয়েস্টসমূহ</h3>
+                  <div className="space-y-3">
+                    {allTransactions.map((tx) => (
+                      <div key={tx.id} className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-950 border border-slate-800 p-4 rounded-2xl">
+                        <div>
+                          <p className="font-bold text-sm text-white">
+                            {tx.username} — <span className="text-emerald-400">{tx.amount} PTS</span> ({tx.type.toUpperCase()})
+                          </p>
+                          <p className="text-xs text-slate-400 mt-0.5">
+                            {tx.type === 'withdraw' && `ফি (১৮%): ${tx.serviceFeePoints ?? Number(((tx.amount * 18) / 100).toFixed(2))} PTS • নেট BDT: ${tx.netBdtAmount ?? Number((tx.amount * 0.82).toFixed(2))} BDT • `}
+                            মাধ্যম: {tx.method} • নম্বর: {tx.accountNumber} {tx.trxId !== 'N/A' && `• TrxID: ${tx.trxId}`}
+                          </p>
+                        </div>
+                        {tx.status === 'pending' ? (
+                          <div className="flex gap-2">
+                            <button
+                              onClick={() => handleAdminTxAction(tx, 'approved')}
+                              className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              onClick={() => handleAdminTxAction(tx, 'rejected')}
+                              className="px-4 py-2 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold text-xs"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-xs font-black uppercase text-slate-400">{tx.status}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+                    <h3 className="text-lg font-bold text-white">ডাটাবেজ ইউজার পয়েন্ট কন্ট্রোল ({allUsers.length} জন)</h3>
+                    <input
+                      type="text"
+                      placeholder="ইউজারনেম খুঁজুন..."
+                      value={adminSearch}
+                      onChange={(e) => setAdminSearch(e.target.value)}
+                      className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div className="space-y-3">
+                    {allUsers
+                      .filter(u => u.username?.toLowerCase().includes(adminSearch.toLowerCase()))
+                      .map((u) => (
+                        <div key={u.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950 border border-slate-800 p-4 rounded-2xl">
+                          <div>
+                            <p className="font-bold text-sm text-white">{u.username}</p>
+                            <p className="text-xs text-slate-400">পয়েন্ট: <span className="text-emerald-400 font-bold">{u.points} PTS</span></p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              placeholder={String(u.points)}
+                              value={editingPoints[u.id] ?? ''}
+                              onChange={(e) => setEditingPoints({ ...editingPoints, [u.id]: e.target.value })}
+                              className="w-28 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-bold"
+                            />
+                            <button
+                              onClick={() => handleAdminDirectPointsUpdate(u.id)}
+                              className="px-4 py-2 rounded-xl bg-indigo-500 text-white font-bold text-xs"
+                            >
+                              সেট পয়েন্ট
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<RewineApp />);
+  </script>
+</body>
+</html>
