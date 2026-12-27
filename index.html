@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Rwein Chess Arena</title>
+  <title>Rewine Chess Arena</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -1780,6 +1780,18 @@
         return `${m}:${s < 10 ? '0' : ''}${s}`;
       };
 
+      const formatTxDateTime = (ms) => {
+        if (!ms) return '';
+        try {
+          return new Date(ms).toLocaleString(language === 'bn' ? 'bn-BD' : 'en-GB', {
+            day: '2-digit', month: 'short', year: 'numeric',
+            hour: '2-digit', minute: '2-digit'
+          });
+        } catch {
+          return new Date(ms).toLocaleString();
+        }
+      };
+
       const activeBalance = accountMode === 'demo' ? demoPoints : (userData?.points ?? 0);
       const headerAvatar = userData?.avatar || editAvatar || makePresetAvatar(AVATAR_PRESETS[0]);
 
@@ -2490,6 +2502,9 @@
                             <p className="text-xs text-slate-400">
                               {tx.method} • {tx.accountNumber} {tx.trxId && tx.trxId !== 'N/A' ? `• Trx: ${tx.trxId}` : ''}
                             </p>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              🕒 {formatTxDateTime(tx.createdAtMs)}
+                            </p>
                           </div>
                           <span className={`px-3 py-1 rounded-full text-xs font-bold w-fit ${
                             tx.status === 'pending'
@@ -2812,11 +2827,18 @@
                       <div key={tx.id} className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-950 border border-slate-800 p-4 rounded-2xl">
                         <div>
                           <p className="font-bold text-sm text-white">
-                            {tx.username} — <span className="text-emerald-400">{tx.amount} PTS</span> ({tx.type.toUpperCase()})
+                            {tx.username} — <span className="text-emerald-400">{tx.amount} PTS</span> (
+                            <span className={tx.type === 'add' ? 'text-emerald-400' : 'text-amber-400'}>
+                              {tx.type === 'add' ? t('অ্যাড', 'ADD') : t('উইথড্র', 'WITHDRAW')}
+                            </span>
+                            )
                           </p>
                           <p className="text-xs text-slate-400 mt-0.5">
                             {tx.type === 'withdraw' && `${t('ফি (১৮%):', 'Fee (18%):')} ${tx.serviceFeePoints ?? Number(((tx.amount * 18) / 100).toFixed(2))} PTS • ${t('নেট BDT:', 'Net BDT:')} ${tx.netBdtAmount ?? Number((tx.amount * 0.82).toFixed(2))} BDT • `}
                             {t('মাধ্যম:', 'Method:')} {tx.method} • {t('নম্বর:', 'Number:')} {tx.accountNumber} {tx.trxId !== 'N/A' && `• TrxID: ${tx.trxId}`}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            🕒 {formatTxDateTime(tx.createdAtMs)}
                           </p>
                         </div>
                         {tx.status === 'pending' ? (
