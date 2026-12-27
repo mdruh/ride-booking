@@ -374,7 +374,7 @@
       const [adminSearch, setAdminSearch] = useState('');
       const [editingPoints, setEditingPoints] = useState({});
 
-      const [authView, setAuthView] = useState('register'); // 'register' | 'login'
+      const [authView, setAuthView] = useState('register');
       const [loginEmail, setLoginEmail] = useState('');
       const [loginPassword, setLoginPassword] = useState('');
       const [showLoginPassword, setShowLoginPassword] = useState(false);
@@ -413,7 +413,7 @@
 
       const showToast = (msg, type = 'success') => {
         setToast({ msg, type });
-        setTimeout(() => setToast(null), 3800);
+        setTimeout(() => setToast(null), 4200);
       };
 
       const ensureUserProfile = async (uid, emailHint = '') => {
@@ -1474,7 +1474,7 @@
       };
 
       const handleAdminTxAction = async (tx, action) => {
-        if (!fbReady || dbStatus !== 'connected') {
+        if (!fbReady || !window.RewineFirebase || dbStatus !== 'connected') {
           showToast(t('ডাটাবেজ কানেক্ট নেই।', 'Database not connected.'), 'error');
           return;
         }
@@ -1482,22 +1482,53 @@
           const { db, doc, runTransaction } = window.RewineFirebase;
           await runTransaction(db, async (trx) => {
             const txRef = doc(db, 'rewine_transactions', tx.id);
-            const userRef = doc(db, 'rewine_users', tx.uid);
             const txSnap = await trx.get(txRef);
-            const userSnap = await trx.get(userRef);
-            if (!txSnap.exists() || !userSnap.exists() || txSnap.data().status !== 'pending') throw new Error('not-pending');
+            if (!txSnap.exists()) throw new Error('tx-missing');
+
             const d = txSnap.data();
-            const refund = (d.type === 'add' && action === 'approved') || (d.type === 'withdraw' && action === 'rejected');
-            if (refund) trx.update(userRef, { points: (userSnap.data().points || 0) + Number(d.amount) });
-            trx.update(txRef, { status: action, reviewedAtMs: Date.now() });
+            if (d.status !== 'pending') throw new Error('not-pending');
+
+            const targetUid = d.uid || tx.uid;
+            const amt = Number(d.amount) || 0;
+            const userRef = targetUid ? doc(db, 'rewine_users', targetUid) : null;
+            const userSnap = userRef ? await trx.get(userRef) : null;
+
+            const shouldCredit =
+              (d.type === 'add' && action === 'approved') ||
+              (d.type === 'withdraw' && action === 'rejected');
+
+            if (shouldCredit) {
+              if (!userSnap || !userSnap.exists()) {
+                throw new Error('user-missing');
+              }
+              const currentPoints = Number(userSnap.data().points) || 0;
+              trx.update(userRef, { points: currentPoints + amt });
+            }
+
+            trx.update(txRef, {
+              status: action,
+              reviewedAtMs: Date.now()
+            });
           });
-          showToast(action === 'approved' ? t('অনুমোদন হয়েছে।', 'Approved.') : t('বাতিল হয়েছে।', 'Rejected.'));
-        } catch {
-          showToast(t('অ্যাডমিন অ্যাকশন ব্যর্থ হয়েছে', 'Admin action failed'), 'error');
+
+          showToast(
+            action === 'approved'
+              ? t('অনুমোদন হয়েছে।', 'Approved.')
+              : t('বাতিল হয়েছে।', 'Rejected.')
+          );
+        } catch (err) {
+          console.error('Admin tx action error:', err);
+          const reasonMap = {
+            'tx-missing': t('ট্রানজেকশন পাওয়া যায়নি', 'Transaction not found'),
+            'not-pending': t('এটি আর পেন্ডিং নেই', 'Already processed'),
+            'user-missing': t('ইউজারের প্রোফাইল (UID) পাওয়া যায়নি', 'User profile not found'),
+            'permission-denied': t('Firestore Rule পারমিশন নেই', 'Firestore permission denied')
+          };
+          const msg = reasonMap[err?.code] || reasonMap[err?.message] || (err?.message || 'Error');
+          showToast(`${t('অ্যাডমিন অ্যাকশন ব্যর্থ হয়েছে', 'Admin action failed')}: ${msg}`, 'error');
         }
       };
 
-      // mode: 'add' | 'sub' | 'set'
       const handleAdminPoints = async (targetUid, mode) => {
         const val = Math.floor(Number(editingPoints[targetUid]));
         if (!editingPoints[targetUid] || val < 0 || !Number.isFinite(val)) {
