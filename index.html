@@ -26,7 +26,7 @@
       onSnapshot, query, where, addDoc, serverTimestamp
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
     import {
-      getAuth, signInAnonymously, signInWithEmailAndPassword, signOut,
+      getAuth, setPersistence, browserLocalPersistence, signInAnonymously, signInWithEmailAndPassword, signOut,
       fetchSignInMethodsForEmail, onAuthStateChanged, linkWithCredential,
       EmailAuthProvider, sendEmailVerification, sendPasswordResetEmail, reload
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
@@ -47,6 +47,9 @@
       app = !getApps().length ? initializeApp(FIREBASE_CONFIG) : getApps()[0];
       db = getFirestore(app);
       auth = getAuth(app);
+      window.RewineAuthPersistenceReady = setPersistence(auth, browserLocalPersistence).catch((error) => {
+        console.warn("Firebase local auth persistence could not be set:", error);
+      });
     } catch (error) {
       console.error("Firebase initialization failed:", error);
       window.RewineFirebaseInitError = error;
@@ -475,6 +478,8 @@
 
       const [allUsers, setAllUsers] = useState([]);
       const [allTransactions, setAllTransactions] = useState([]);
+      const [dailyVisitorStats, setDailyVisitorStats] = useState([]);
+      const visitorCountedRef = useRef(false);
       const [adminSearch, setAdminSearch] = useState('');
       const [editingPoints, setEditingPoints] = useState({});
 
@@ -514,6 +519,45 @@
       useEffect(() => {
         document.documentElement.lang = language;
       }, [language]);
+
+      // Keep the latest recoverable app state on this device. Firebase Auth uses
+      // browserLocalPersistence, so a normal tab close/reopen keeps the user signed in.
+      const recoveryStateRef = useRef(null);
+      recoveryStateRef.current = {
+        language,
+        user,
+        userData,
+        userTransactions,
+        matchHistory
+      };
+
+      useEffect(() => {
+        saveLocalState({
+          language,
+          user,
+          userData,
+          userTransactions,
+          matchHistory
+        });
+      }, [language, user, userData, userTransactions, matchHistory]);
+
+      useEffect(() => {
+        const saveBeforeLeaving = () => {
+          const latest = recoveryStateRef.current;
+          if (latest) saveLocalState(latest);
+        };
+        window.addEventListener('pagehide', saveBeforeLeaving);
+        window.addEventListener('beforeunload', saveBeforeLeaving);
+        const onVisibilityChange = () => {
+          if (document.visibilityState === 'hidden') saveBeforeLeaving();
+        };
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        return () => {
+          window.removeEventListener('pagehide', saveBeforeLeaving);
+          window.removeEventListener('beforeunload', saveBeforeLeaving);
+          document.removeEventListener('visibilitychange', onVisibilityChange);
+        };
+      }, []);
 
       const showToast = (msg, type = 'success') => {
         setToast({ msg, type });
@@ -578,6 +622,41 @@
         return () => window.removeEventListener("rewine-firebase-ready", onReady);
       }, []);
 
+      // Daily analytics: every full page load adds one page view. A browser
+      // contributes at most one unique visitor per local calendar day.
+      // Counts are stored in Firestore and shown in the Admin Panel.
+      useEffect(() => {
+        if (!fbReady || !window.RewineFirebase || visitorCountedRef.current) return;
+        visitorCountedRef.current = true;
+        const recordVisit = async () => {
+          try {
+            const { db, doc, runTransaction, serverTimestamp } = window.RewineFirebase;
+            const now = new Date();
+            const dayKey = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+            const dailyRef = doc(db, 'rewine_daily_visitors', dayKey);
+            const browserKey = `rewine_visitor_counted_${dayKey}`;
+            let isNewVisitorToday = false;
+            try {
+              isNewVisitorToday = localStorage.getItem(browserKey) !== '1';
+              if (isNewVisitorToday) localStorage.setItem(browserKey, '1');
+            } catch { isNewVisitorToday = true; }
+            await runTransaction(db, async (transaction) => {
+              const snap = await transaction.get(dailyRef);
+              const current = snap.exists() ? snap.data() : {};
+              transaction.set(dailyRef, {
+                date: dayKey,
+                pageViews: Number(current.pageViews || 0) + 1,
+                uniqueVisitors: Number(current.uniqueVisitors || 0) + (isNewVisitorToday ? 1 : 0),
+                updatedAt: serverTimestamp()
+              }, { merge: true });
+            });
+          } catch (error) {
+            console.warn('Daily visitor count was not saved:', error);
+          }
+        };
+        recordVisit();
+      }, [fbReady]);
+
       useEffect(() => {
         const checkAdminRoute = () => {
           const hash = window.location.hash;
@@ -630,14 +709,19 @@
         } = window.RewineFirebase;
 
         if (!auth.currentUser && !explicitLogoutRef.current) {
-          signInAnonymously(auth).catch(() => {
+          (async () => {
+            try {
+              await (window.RewineAuthPersistenceReady || Promise.resolve());
+              if (!auth.currentUser && !explicitLogoutRef.current) await signInAnonymously(auth);
+            } catch {
             setDbStatus('local');
             const fallbackUid = localInit.user?.uid || `guest_${Date.now().toString(36)}`;
             const uObj = { uid: fallbackUid };
             setUser(uObj);
             saveLocalState({ user: uObj });
             ensureUserProfile(fallbackUid);
-          });
+            }
+          })();
         }
 
         let unsubUser = () => {};
@@ -768,6 +852,20 @@
       useEffect(() => {
         if (!fbReady || !isAdminUnlocked || dbStatus !== 'connected') return;
         const { db, collection, onSnapshot } = window.RewineFirebase;
+        let unsubDaily = () => {};
+        try {
+          unsubDaily = onSnapshot(collection(db, 'rewine_daily_visitors'), (snap) => {
+            const rows = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+            rows.sort((a, b) => String(b.date || b.id).localeCompare(String(a.date || a.id)));
+            setDailyVisitorStats(rows);
+          }, (error) => console.warn('Daily visitor stats listener:', error));
+        } catch (error) { console.warn(error); }
+        return () => { try { unsubDaily(); } catch {} };
+      }, [fbReady, isAdminUnlocked, dbStatus]);
+
+      useEffect(() => {
+        if (!fbReady || !isAdminUnlocked || dbStatus !== 'connected') return;
+        const { db, collection, onSnapshot } = window.RewineFirebase;
         let unsubAllTx = () => {};
         try {
           unsubAllTx = onSnapshot(
@@ -799,6 +897,7 @@
 
         const { db, doc, updateDoc, auth, signInWithEmailAndPassword } = window.RewineFirebase;
         try {
+          await (window.RewineAuthPersistenceReady || Promise.resolve());
           explicitLogoutRef.current = false;
           setExplicitLogoutFlag(false);
           const cred = await signInWithEmailAndPassword(auth, emailClean, loginPassword);
@@ -2955,6 +3054,36 @@
           </button>
         </div>
         
+        <div className="bg-slate-900 border border-cyan-500/30 rounded-3xl p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h3 className="text-lg font-black text-white">{t('দৈনিক ভিজিটর রিপোর্ট', 'Daily Visitor Report')}</h3>
+              <p className="text-xs text-slate-400 mt-1">{t('প্রতিদিনের ইউনিক ভিজিটর ও মোট পেজ ভিজিট', 'Unique visitors and total page visits per day')}</p>
+            </div>
+            <div className="flex gap-3">
+              <div className="rounded-xl bg-slate-950 border border-slate-800 px-4 py-3">
+                <p className="text-[10px] text-slate-400">{t('আজকের ভিজিটর', "Today's visitors")}</p>
+                <p className="text-2xl font-black text-cyan-300">{dailyVisitorStats.find(x => x.date === new Date().toLocaleDateString('en-CA'))?.uniqueVisitors ?? dailyVisitorStats.find(x => x.id === (() => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })())?.uniqueVisitors ?? 0}</p>
+              </div>
+              <div className="rounded-xl bg-slate-950 border border-slate-800 px-4 py-3">
+                <p className="text-[10px] text-slate-400">{t('আজকের পেজ ভিজিট', "Today's page views")}</p>
+                <p className="text-2xl font-black text-emerald-300">{dailyVisitorStats.find(x => x.id === (() => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })())?.pageViews ?? 0}</p>
+              </div>
+            </div>
+          </div>
+          <div className="space-y-2 max-h-80 overflow-y-auto">
+            {dailyVisitorStats.length ? dailyVisitorStats.slice(0, 30).map(day => (
+              <div key={day.id} className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3">
+                <span className="text-sm font-bold text-slate-200">{day.date || day.id}</span>
+                <div className="flex gap-4 text-xs">
+                  <span className="text-cyan-300">{t('ভিজিটর:', 'Visitors:')} <b>{day.uniqueVisitors || 0}</b></span>
+                  <span className="text-emerald-300">{t('পেজ ভিজিট:', 'Page views:')} <b>{day.pageViews || 0}</b></span>
+                </div>
+              </div>
+            )) : <p className="text-sm text-slate-500">{t('এখনো কোনো ভিজিটর ডাটা নেই।', 'No visitor data yet.')}</p>}
+          </div>
+        </div>
+
         <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
           <h3 className="text-lg font-bold text-white mb-4">{t('ইউজার পেমেন্ট ও উইথড্র রিকোয়েস্টসমূহ', 'User Payment & Withdraw Requests')}</h3>
           <p className="text-xs text-amber-300 mb-3">
@@ -3052,4 +3181,49 @@
             ReactDOM.createRoot(document.getElementById('root')).render(<RewineApp />);
           </script>
         </body>
-        </html>
+        </html>ry / UID...')}
+                      value={adminSearch}
+                      onChange={(e) => setAdminSearch(e.target.value)}
+                      className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div className="space-y-3">
+                    {allUsers
+                      .filter(u => [u.username, u.email, u.country, u.uid].some(value => String(value || '').toLowerCase().includes(adminSearch.toLowerCase())))
+                      .map((u) => (
+                        <div key={u.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950 border border-slate-800 p-4 rounded-2xl">
+                          <div>
+                            <p className="font-bold text-sm text-white">{u.username}</p>
+                            <p className="text-xs text-slate-400 break-all">Email: {u.email || 'Not set'} • Country: {u.country || 'Not set'}</p>
+                            <p className="text-[10px] text-slate-500 break-all">UID: {u.uid || u.id}</p>
+                            <p className="text-xs text-slate-400">{t('পয়েন্ট:', 'Points:')} <span className="text-emerald-400 font-bold">{u.points} PTS</span></p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="number"
+                              placeholder={t('পরিমাণ', 'Amount')}
+                              value={editingPoints[u.id] ?? ''}
+                              onChange={(e) => setEditingPoints({ ...editingPoints, [u.id]: e.target.value })}
+                              className="w-28 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-bold"
+                            />
+                            {[['add', t('+ বাড়ান', '+ Add'), 'bg-emerald-600'], ['sub', t('− কমান', '− Remove'), 'bg-rose-600'], ['set', t('সেট', 'Set'), 'bg-indigo-500']].map(([mode, label, color]) => (
+                              <button key={mode} onClick={() => handleAdminPoints(u.id, mode)} className={`px-3 py-2 rounded-xl text-white font-bold text-xs ${color}`}>
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<RewineApp />);
+  </script>
+</body>
+</html>
