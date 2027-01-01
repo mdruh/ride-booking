@@ -21,7 +21,8 @@
 
   <script type="module">
     import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-    import { runTransaction,
+    import {
+      runTransaction,
       getFirestore, collection, doc, setDoc, getDoc, getDocs, updateDoc,
       onSnapshot, query, where, addDoc, serverTimestamp
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -71,8 +72,6 @@
   <script type="text/babel">
     const { useState, useEffect, useRef } = React;
 
-
-    // Web Audio API Sound Engine - Distinct tones per button type
     const SoundEngine = (() => {
       let ctx = null;
       const getCtx = () => {
@@ -126,15 +125,9 @@
           playTone(420, 0.07, 'sine', 0.07, 0);
           playTone(310, 0.09, 'sine', 0.07, 0.06);
         },
-        copy: () => {
-          playTone(987.77, 0.06, 'sine', 0.06, 0);
-        },
-        mode: () => {
-          playTone(620, 0.06, 'square', 0.04, 0);
-        },
-        toggle: () => {
-          playTone(700, 0.06, 'triangle', 0.06, 0);
-        },
+        copy: () => { playTone(987.77, 0.06, 'sine', 0.06, 0); },
+        mode: () => { playTone(620, 0.06, 'square', 0.04, 0); },
+        toggle: () => { playTone(700, 0.06, 'triangle', 0.06, 0); },
         default: (seed = 0) => {
           const scale = [392, 440, 494, 523, 587, 659, 740, 784, 880];
           const freq = scale[Math.abs(seed) % scale.length];
@@ -166,9 +159,7 @@
         window.__rewineButtonSoundBound = true;
         document.addEventListener('pointerdown', (e) => {
           const btn = e.target && e.target.closest ? e.target.closest('button, [role="button"]') : null;
-          if (btn && !btn.disabled) {
-            classifyAndPlay(btn);
-          }
+          if (btn && !btn.disabled) classifyAndPlay(btn);
         }, { passive: true });
       }
 
@@ -468,6 +459,12 @@
       const [gameResultModal, setGameResultModal] = useState(null);
       const [rematchPrompt, setRematchPrompt] = useState(null);
 
+      // Match Chat state
+      const [chatMessages, setChatMessages] = useState([]);
+      const [chatInput, setChatInput] = useState('');
+      const matchUnsubRef = useRef(null);
+      const chatEndRef = useRef(null);
+
       const [txType, setTxType] = useState('add');
       const [txAmount, setTxAmount] = useState(100);
       const [paymentMethod, setPaymentMethod] = useState('bKash');
@@ -520,25 +517,11 @@
         document.documentElement.lang = language;
       }, [language]);
 
-      // Keep the latest recoverable app state on this device. Firebase Auth uses
-      // browserLocalPersistence, so a normal tab close/reopen keeps the user signed in.
       const recoveryStateRef = useRef(null);
-      recoveryStateRef.current = {
-        language,
-        user,
-        userData,
-        userTransactions,
-        matchHistory
-      };
+      recoveryStateRef.current = { language, user, userData, userTransactions, matchHistory };
 
       useEffect(() => {
-        saveLocalState({
-          language,
-          user,
-          userData,
-          userTransactions,
-          matchHistory
-        });
+        saveLocalState({ language, user, userData, userTransactions, matchHistory });
       }, [language, user, userData, userTransactions, matchHistory]);
 
       useEffect(() => {
@@ -558,6 +541,18 @@
           document.removeEventListener('visibilitychange', onVisibilityChange);
         };
       }, []);
+
+      useEffect(() => {
+        return () => {
+          if (matchUnsubRef.current) {
+            try { matchUnsubRef.current(); } catch {}
+          }
+        };
+      }, []);
+
+      useEffect(() => {
+        chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, [chatMessages]);
 
       const showToast = (msg, type = 'success') => {
         setToast({ msg, type });
@@ -622,9 +617,6 @@
         return () => window.removeEventListener("rewine-firebase-ready", onReady);
       }, []);
 
-      // Daily analytics: every full page load adds one page view. A browser
-      // contributes at most one unique visitor per local calendar day.
-      // Counts are stored in Firestore and shown in the Admin Panel.
       useEffect(() => {
         if (!fbReady || !window.RewineFirebase || visitorCountedRef.current) return;
         visitorCountedRef.current = true;
@@ -714,12 +706,12 @@
               await (window.RewineAuthPersistenceReady || Promise.resolve());
               if (!auth.currentUser && !explicitLogoutRef.current) await signInAnonymously(auth);
             } catch {
-            setDbStatus('local');
-            const fallbackUid = localInit.user?.uid || `guest_${Date.now().toString(36)}`;
-            const uObj = { uid: fallbackUid };
-            setUser(uObj);
-            saveLocalState({ user: uObj });
-            ensureUserProfile(fallbackUid);
+              setDbStatus('local');
+              const fallbackUid = localInit.user?.uid || `guest_${Date.now().toString(36)}`;
+              const uObj = { uid: fallbackUid };
+              setUser(uObj);
+              saveLocalState({ user: uObj });
+              ensureUserProfile(fallbackUid);
             }
           })();
         }
@@ -779,9 +771,7 @@
               },
               () => setDbStatus('local')
             );
-          } catch {
-            setDbStatus('local');
-          }
+          } catch { setDbStatus('local'); }
 
           try {
             const txQuery = query(collection(db, 'rewine_transactions'), where('uid', '==', firebaseUser.uid));
@@ -878,10 +868,64 @@
             () => {}
           );
         } catch {}
-        return () => {
-          try { unsubAllTx(); } catch {}
-        };
+        return () => { try { unsubAllTx(); } catch {} };
       }, [fbReady, isAdminUnlocked, dbStatus]);
+
+      // Real-time chat listener for active PvP matches
+      useEffect(() => {
+        if (!currentMatch?.matchId) {
+          setChatMessages([]);
+          return;
+        }
+        if (currentMatch.isBot || !fbReady || dbStatus !== 'connected') return;
+
+        const { db, collection, onSnapshot } = window.RewineFirebase;
+        const msgCol = collection(db, 'rewine_matches', currentMatch.matchId, 'messages');
+        const unsubChat = onSnapshot(
+          msgCol,
+          (snap) => {
+            const msgs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            msgs.sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+            setChatMessages(msgs);
+          },
+          () => {}
+        );
+        return () => { try { unsubChat(); } catch {} };
+      }, [currentMatch?.matchId, currentMatch?.isBot, fbReady, dbStatus]);
+
+      const handleSendChat = async (e) => {
+        e.preventDefault();
+        const text = chatInput.trim();
+        if (!text || !currentMatch) return;
+
+        const activeUid = user?.uid || currentMatch.white?.uid || 'guest';
+        const senderName =
+          userData?.username ||
+          (currentMatch.white?.uid === activeUid ? currentMatch.white?.username : currentMatch.black?.username) ||
+          'Player';
+
+        const msgObj = {
+          senderUid: activeUid,
+          senderName,
+          text: text.slice(0, 300),
+          createdAtMs: Date.now()
+        };
+
+        setChatInput('');
+
+        if (currentMatch.isBot || !fbReady || dbStatus !== 'connected') {
+          setChatMessages(prev => [...prev, { id: `local_${Date.now()}`, ...msgObj }]);
+          return;
+        }
+
+        try {
+          const { db, collection, addDoc } = window.RewineFirebase;
+          await addDoc(collection(db, 'rewine_matches', currentMatch.matchId, 'messages'), msgObj);
+        } catch {
+          setChatMessages(prev => [...prev, { id: `local_${Date.now()}`, ...msgObj }]);
+          showToast(t('চ্যাট পাঠানো যায়নি।', 'Failed to send message.'), 'error');
+        }
+      };
 
       const handleEmailLogin = async (e) => {
         e.preventDefault();
@@ -902,10 +946,7 @@
           setExplicitLogoutFlag(false);
           const cred = await signInWithEmailAndPassword(auth, emailClean, loginPassword);
           const uid = cred.user.uid;
-          await updateDoc(doc(db, 'rewine_users', uid), {
-            password: null,
-            lastActive: Date.now()
-          }).catch(() => {});
+          await updateDoc(doc(db, 'rewine_users', uid), { password: null, lastActive: Date.now() }).catch(() => {});
           const profile = await ensureUserProfile(uid, emailClean);
           setEditUsername(profile.username || '');
           setEditEmail(profile.email || emailClean);
@@ -933,19 +974,10 @@
         try {
           const { auth, sendPasswordResetEmail } = window.RewineFirebase;
           await sendPasswordResetEmail(auth, emailClean);
-          showToast(t(
-            'পাসওয়ার্ড রিসেট লিংক আপনার ইমেইলে পাঠানো হয়েছে! ইনবক্স/Spam চেক করুন।',
-            'Password reset link has been sent to your email! Please check Inbox/Spam.'
-          ));
+          showToast(t('পাসওয়ার্ড রিসেট লিংক আপনার ইমেইলে পাঠানো হয়েছে!', 'Password reset link has been sent to your email!'));
         } catch (err) {
           console.error('Password reset error:', err);
-          if (err.code === 'auth/user-not-found') {
-            alert(t('এই ইমেইল দিয়ে কোনো অ্যাকাউন্ট পাওয়া যায়নি।', 'No account found with this email address.'));
-          } else if (err.code === 'auth/invalid-email') {
-            alert(t('ইমেইল ঠিকানাটি সঠিক নয়।', 'Invalid email address.'));
-          } else {
-            showToast(t('রিসেট ইমেইল পাঠানো যায়নি: ', 'Failed to send reset email: ') + (err.message || 'Error'), 'error');
-          }
+          showToast(t('রিসেট ইমেইল পাঠানো যায়নি।', 'Failed to send reset email.'), 'error');
         }
       };
 
@@ -953,20 +985,16 @@
         explicitLogoutRef.current = true;
         setExplicitLogoutFlag(true);
         if (fbReady && window.RewineFirebase) {
-          try {
-            await window.RewineFirebase.signOut(window.RewineFirebase.auth);
-          } catch {}
+          try { await window.RewineFirebase.signOut(window.RewineFirebase.auth); } catch {}
         }
-        try {
-          localStorage.removeItem('rewine_local_state_v1');
-        } catch {}
+        try { localStorage.removeItem('rewine_local_state_v1'); } catch {}
         setUser(null);
         setUserData(null);
         setUserTransactions([]);
         setMatchHistory([]);
         setEditPassword('');
         setAuthView('login');
-        showToast(t('লগআউট সম্পন্ন হয়েছে। আবার লগইন করলে সব ডাটা অটোমেটিক ফিরবে।', 'Logged out successfully. Log in again to restore your data.'));
+        showToast(t('লগআউট সম্পন্ন হয়েছে।', 'Logged out successfully.'));
       };
 
       const handleManualDbConnect = async () => {
@@ -992,45 +1020,12 @@
           }
         }
         setDbStatus('local');
-        showToast(t('আগে লগইন করুন অথবা নতুন অ্যাকাউন্ট তৈরি করুন।', 'Please log in or create a new account first.'), 'error');
       };
 
       const handleConnectByIdOrName = async (e) => {
         e.preventDefault();
         const raw = connectInput.trim();
         if (!raw) return;
-
-        if (fbReady && window.RewineFirebase) {
-          try {
-            const { db, collection, doc, getDoc, getDocs, query, where } = window.RewineFirebase;
-            const directSnap = await getDoc(doc(db, 'rewine_users', raw));
-            if (directSnap.exists()) {
-              const linked = { ...directSnap.data(), uid: raw };
-              if (user?.uid && user.uid !== raw) {
-                showToast(t('নিরাপত্তার জন্য অন্য ইউজারের UID দিয়ে লগইন করা যাবে না। ইমেইল লগইন ব্যবহার করুন।', 'You cannot sign in as another user by entering their UID. Use the account login flow.'), 'error');
-                return;
-              }
-              setUserData(linked);
-              setEditUsername(linked.username || '');
-              setEditEmail(linked.email || '');
-              setEditCountry(linked.country || '');
-              setEditAvatar(linked.avatar || makePresetAvatar(AVATAR_PRESETS[0]));
-              saveLocalState({ user: { uid: raw }, userData: linked });
-              setDbStatus('connected');
-              setConnectInput('');
-              showToast(t(`ডাটাবেজ অ্যাকাউন্ট "${linked.username}" কানেক্ট হয়েছে!`, `Database account "${linked.username}" connected!`));
-              return;
-            }
-
-            const q = query(collection(db, 'rewine_users'), where('username', '==', raw));
-            const qSnap = await getDocs(q);
-            if (!qSnap.empty) {
-              showToast(t('ইউজার পাওয়া গেছে, কিন্তু নিরাপত্তার জন্য শুধু ইউজারনেম দিয়ে অ্যাকাউন্ট সুইচ করা যাবে না।', 'User found. For account security, connecting by username does not switch your signed-in account.'), 'error');
-              return;
-            }
-          } catch {}
-        }
-
         const updatedProfile = {
           ...(userData || { uid: user?.uid || 'local_user', points: 0, wins: 0, losses: 0, avatar: editAvatar }),
           username: raw
@@ -1039,7 +1034,7 @@
         setEditUsername(raw);
         saveLocalState({ userData: updatedProfile });
         setConnectInput('');
-        showToast(t(`ইউজারনেম "${raw}" লোকাল ডাটাবেজে সেট হয়েছে!`, `Username "${raw}" saved locally!`));
+        showToast(t(`ইউজারনেম "${raw}" সেট হয়েছে!`, `Username "${raw}" saved!`));
       };
 
       const handleHomeSquareClick = (r, c) => {
@@ -1126,9 +1121,7 @@
             () => {}
           );
         } catch {}
-        return () => {
-          try { unsubQueue(); } catch {}
-        };
+        return () => { try { unsubQueue(); } catch {} };
       }, [fbReady, user, isSearching, accountMode, dbStatus]);
 
       const startMatchmaking = async () => {
@@ -1141,2079 +1134,1075 @@
 
         if (accountMode === 'demo') {
           if (demoPoints < wager) {
-            showToast(t('ডেমো অ্যাকাউন্টে পর্যাপ্ত ডেমো পয়েন্ট নেই! রিসেট বাটন চাপুন।', 'Not enough demo points! Click the Reset button.'), 'error');
+            showToast(t('ডেমো অ্যাকাউন্টে পর্যাপ্ত ডেমো পয়েন্ট নেই!', 'Not enough demo points!'), 'error');
             return;
           }
           startInstantBotMatch(true, activeUser, profile);
           return;
         }
-        
+
         if ((profile.points || 0) < wager) {
-        showToast(t('অরিজিনাল ওয়ালেটে পর্যাপ্ত পয়েন্ট নেই! পয়েন্ট অ্যাড করুন বা ডেমো অ্যাকাউন্টে খেলুন।', 'Not enough points in real wallet! Add points or play in demo mode.'), 'error');
-        setActiveTab('wallet');
-        return;
+          showToast(t('অরিজিনাল ওয়ালেটে পর্যাপ্ত পয়েন্ট নেই!', 'Not enough points in real wallet!'), 'error');
+          setActiveTab('wallet');
+          return;
         }
-        
+
         if (!fbReady || dbStatus !== 'connected') {
-        startInstantBotMatch(false, activeUser, profile);
-        return;
+          startInstantBotMatch(false, activeUser, profile);
+          return;
         }
-        
+
         setIsSearching(true);
         try {
-        const { db, collection, doc, setDoc, updateDoc, onSnapshot, query, where } = window.RewineFirebase;
-        const queueRef = doc(db, 'rewine_matchmaking', activeUser.uid);
-        await setDoc(queueRef, {
-        uid: activeUser.uid,
-        username: profile.username,
-        avatar: profile.avatar,
-        wager,
-        status: 'waiting',
-        createdAt: Date.now()
-        });
-        
-        const q = query(
-        collection(db, 'rewine_matchmaking'),
-        where('status', '==', 'waiting'),
-        where('wager', '==', wager)
-        );
-        
-        const unsubSearch = onSnapshot(
-        q,
-        async (snapshot) => {
-        const opponentDoc = snapshot.docs.find(d => d.id !== activeUser.uid);
-        if (opponentDoc) {
-        try { unsubSearch(); } catch {}
-        const opp = opponentDoc.data();
-        const matchId = `match_${Date.now()}_${activeUser.uid.slice(0, 4)}`;
-        
-        await setDoc(doc(db, 'rewine_matches', matchId), {
-        matchId,
-        isDemo: false,
-        wager,
-        white: { uid: opp.uid, username: opp.username, avatar: opp.avatar },
-        black: { uid: activeUser.uid, username: profile.username, avatar: profile.avatar },
-        boardJson: JSON.stringify(INITIAL_BOARD),
-        turn: 'w',
-        status: 'active',
-        winner: null,
-        reason: '',
-        createdAt: Date.now()
-        });
-        
-        await updateDoc(doc(db, 'rewine_matchmaking', opp.uid), { status: 'matched', matchId }).catch(() => {});
-        await updateDoc(doc(db, 'rewine_matchmaking', activeUser.uid), { status: 'matched', matchId }).catch(() => {});
-        }
-        },
-        () => {
-        setIsSearching(false);
-        startInstantBotMatch(false, activeUser, profile);
-        }
-        );
+          const { db, collection, doc, setDoc, runTransaction, onSnapshot, query, where } = window.RewineFirebase;
+          const queueRef = doc(db, 'rewine_matchmaking', activeUser.uid);
+          await setDoc(queueRef, {
+            uid: activeUser.uid,
+            username: profile.username,
+            avatar: profile.avatar,
+            wager,
+            status: 'waiting',
+            createdAt: Date.now()
+          });
+
+          const q = query(
+            collection(db, 'rewine_matchmaking'),
+            where('status', '==', 'waiting'),
+            where('wager', '==', wager)
+          );
+
+          let pairingInFlight = false;
+          const unsubSearch = onSnapshot(
+            q,
+            async (snapshot) => {
+              if (pairingInFlight) return;
+              const opponentDoc = snapshot.docs.find(d => d.id !== activeUser.uid);
+              if (!opponentDoc) return;
+              pairingInFlight = true;
+              const opp = opponentDoc.data();
+              const matchId = `match_${Date.now()}_${activeUser.uid.slice(0, 4)}`;
+              const oppQueueRef = doc(db, 'rewine_matchmaking', opp.uid);
+              const matchRef = doc(db, 'rewine_matches', matchId);
+
+              try {
+                await runTransaction(db, async (tx) => {
+                  const [mySnap, oppSnap] = await Promise.all([tx.get(queueRef), tx.get(oppQueueRef)]);
+                  if (!mySnap.exists() || !oppSnap.exists()) throw new Error('missing');
+                  if (mySnap.data().status !== 'waiting' || oppSnap.data().status !== 'waiting') {
+                    throw new Error('claimed');
+                  }
+                  tx.set(matchRef, {
+                    matchId,
+                    isDemo: false,
+                    wager,
+                    white: { uid: opp.uid, username: opp.username, avatar: opp.avatar },
+                    black: { uid: activeUser.uid, username: profile.username, avatar: profile.avatar },
+                    boardJson: JSON.stringify(INITIAL_BOARD),
+                    turn: 'w',
+                    status: 'active',
+                    winner: null,
+                    reason: '',
+                    createdAt: Date.now()
+                  });
+                  tx.update(oppQueueRef, { status: 'matched', matchId });
+                  tx.update(queueRef, { status: 'matched', matchId });
+                });
+                try { unsubSearch(); } catch {}
+              } catch {
+                pairingInFlight = false;
+              }
+            },
+            () => {
+              setIsSearching(false);
+              startInstantBotMatch(false, activeUser, profile);
+            }
+          );
         } catch {
-        setIsSearching(false);
-        startInstantBotMatch(false, activeUser, profile);
+          setIsSearching(false);
+          startInstantBotMatch(false, activeUser, profile);
         }
-        };
-        
-        const cancelMatchmaking = async () => {
+      };
+
+      const cancelMatchmaking = async () => {
         setIsSearching(false);
         if (user && fbReady && window.RewineFirebase && dbStatus === 'connected') {
-        const { db, doc, setDoc } = window.RewineFirebase;
-        setDoc(doc(db, 'rewine_matchmaking', user.uid), { status: 'cancelled' }, { merge: true }).catch(() => {});
+          const { db, doc, setDoc } = window.RewineFirebase;
+          setDoc(doc(db, 'rewine_matchmaking', user.uid), { status: 'cancelled' }, { merge: true }).catch(() => {});
         }
-        };
-        
-        const startInstantBotMatch = async (isDemo = false, activeUserArg = null, profileArg = null) => {
+      };
+
+      const startInstantBotMatch = async (isDemo = false, activeUserArg = null, profileArg = null) => {
         if (!Number.isInteger(wager) || wager < 1) {
-        showToast(t('খেলার আগে কমপক্ষে ১ পয়েন্ট বসান।', 'Enter at least 1 point before playing.'), 'error');
-        return;
+          showToast(t('খেলার আগে কমপক্ষে ১ পয়েন্ট বসান।', 'Enter at least 1 point before playing.'), 'error');
+          return;
         }
         const activeUser = activeUserArg || user || { uid: `guest_${Date.now().toString(36)}` };
         const profile = profileArg || userData || await ensureUserProfile(activeUser.uid);
-        
-        if (isDemo) {
-        if (demoPoints < wager) {
-        showToast(t('পর্যাপ্ত ডেমো পয়েন্ট নেই!', 'Not enough demo points!'), 'error');
-        return;
+
+        if (isDemo && demoPoints < wager) {
+          showToast(t('পর্যাপ্ত ডেমো পয়েন্ট নেই!', 'Not enough demo points!'), 'error');
+          return;
         }
-        } else if ((profile.points || 0) < wager) {
-        showToast(t('অরিজিনাল ওয়ালেটে পর্যাপ্ত পয়েন্ট নেই! আগে পয়েন্ট অ্যাড করুন।', 'Not enough points in real wallet! Please add points first.'), 'error');
-        setActiveTab('wallet');
-        return;
+        if (!isDemo && (profile.points || 0) < wager) {
+          showToast(t('অরিজিনাল ওয়ালেটে পর্যাপ্ত পয়েন্ট নেই!', 'Not enough points in real wallet!'), 'error');
+          setActiveTab('wallet');
+          return;
         }
+
+        if (matchUnsubRef.current) {
+          try { matchUnsubRef.current(); } catch {}
+          matchUnsubRef.current = null;
+        }
+
         setIsSearching(false);
+        setChatMessages([]);
         setCurrentMatch({
-        matchId: `${isDemo ? 'demo' : 'bot'}_${Date.now()}`,
-        isBot: true,
-        isDemo,
-        wager,
-        white: { uid: activeUser.uid, username: profile.username, avatar: profile.avatar },
-        black: {
-        uid: 'REWINE_AI_MASTER',
-        username: isDemo ? 'Rewine Demo Bot' : 'Rewine AI Grandmaster',
-        avatar: makePresetAvatar(AVATAR_PRESETS[2])
-        },
-        board: INITIAL_BOARD,
-        turn: 'w',
-        status: 'active',
-        winner: null,
-        reason: ''
+          matchId: `${isDemo ? 'demo' : 'bot'}_${Date.now()}`,
+          isBot: true,
+          isDemo,
+          wager,
+          white: { uid: activeUser.uid, username: profile.username, avatar: profile.avatar },
+          black: {
+            uid: 'REWINE_AI_MASTER',
+            username: isDemo ? 'Rewine Demo Bot' : 'Rewine AI Grandmaster',
+            avatar: makePresetAvatar(AVATAR_PRESETS[2])
+          },
+          board: INITIAL_BOARD,
+          turn: 'w',
+          status: 'active',
+          winner: null,
+          reason: ''
         });
         setWhiteTime(300);
         setBlackTime(300);
         setActiveTab('game');
-        };
-        
-        const startListeningToMatch = (matchId) => {
-        let unsubMatch = () => {};
-        try {
-        const { db, doc, onSnapshot } = window.RewineFirebase;
-        const matchRef = doc(db, 'rewine_matches', matchId);
-        unsubMatch = onSnapshot(
-        matchRef,
-        (snap) => {
-        if (snap.exists()) {
-        const data = snap.data();
-        setCurrentMatch({ ...data, board: JSON.parse(data.boardJson), isBot: false });
-        setActiveTab('game');
+      };
+
+      const startListeningToMatch = (matchId) => {
+        if (matchUnsubRef.current) {
+          try { matchUnsubRef.current(); } catch {}
+          matchUnsubRef.current = null;
         }
-        },
-        () => {}
-        );
+        try {
+          const { db, doc, onSnapshot } = window.RewineFirebase;
+          const matchRef = doc(db, 'rewine_matches', matchId);
+          matchUnsubRef.current = onSnapshot(
+            matchRef,
+            (snap) => {
+              if (snap.exists()) {
+                const data = snap.data();
+                setCurrentMatch({ ...data, board: JSON.parse(data.boardJson), isBot: false });
+                setActiveTab('game');
+              }
+            },
+            () => {}
+          );
         } catch {}
         setWhiteTime(300);
         setBlackTime(300);
-        return unsubMatch;
-        };
-        
-        useEffect(() => {
+        return matchUnsubRef.current;
+      };
+
+      useEffect(() => {
         if (!currentMatch || currentMatch.status !== 'active') return;
         const timer = setInterval(() => {
-        if (currentMatch.turn === 'w') {
-        setWhiteTime(prev => {
-        if (prev <= 1) {
-        handleGameOver(currentMatch.black.uid, t('সময় শেষ! কালো বিজয়ী', 'Time out! Black wins'));
-        return 0;
-        }
-        return prev - 1;
-        });
-        } else {
-        setBlackTime(prev => {
-        if (prev <= 1) {
-        handleGameOver(currentMatch.white.uid, t('সময় শেষ! সাদা বিজয়ী', 'Time out! White wins'));
-        return 0;
-        }
-        return prev - 1;
-        });
-        }
+          if (currentMatch.turn === 'w') {
+            setWhiteTime(prev => {
+              if (prev <= 1) {
+                handleGameOver(currentMatch.black.uid, t('সময় শেষ! কালো বিজয়ী', 'Time out! Black wins'));
+                return 0;
+              }
+              return prev - 1;
+            });
+          } else {
+            setBlackTime(prev => {
+              if (prev <= 1) {
+                handleGameOver(currentMatch.white.uid, t('সময় শেষ! সাদা বিজয়ী', 'Time out! White wins'));
+                return 0;
+              }
+              return prev - 1;
+            });
+          }
         }, 1000);
         return () => clearInterval(timer);
-        }, [currentMatch]);
-        
-        useEffect(() => {
+      }, [currentMatch]);
+
+      useEffect(() => {
         if (!currentMatch || !currentMatch.isBot || currentMatch.status !== 'active') return;
         if (currentMatch.turn === 'b') {
-        const botTimer = setTimeout(() => {
-        const aiMove = chooseAIMove(currentMatch.board, 'b');
-        if (!aiMove) {
-        const inCheck = isKingInCheck(currentMatch.board, 'b');
-        handleGameOver(
-        inCheck ? currentMatch.white.uid : 'draw',
-        inCheck ? t('চেকমেট! আপনি জিতেছেন', 'Checkmate! You won') : t('ড্র (Stalemate)', 'Draw (Stalemate)')
-        );
-        return;
+          const botTimer = setTimeout(() => {
+            const aiMove = chooseAIMove(currentMatch.board, 'b');
+            if (!aiMove) {
+              const inCheck = isKingInCheck(currentMatch.board, 'b');
+              handleGameOver(
+                inCheck ? currentMatch.white.uid : 'draw',
+                inCheck ? t('চেকমেট! আপনি জিতেছেন', 'Checkmate! You won') : t('ড্র (Stalemate)', 'Draw (Stalemate)')
+              );
+              return;
+            }
+            const nextBoard = applyMoveToBoard(currentMatch.board, aiMove.from, aiMove.to);
+            const playerMoves = getAllLegalMovesForColor(nextBoard, 'w');
+            if (playerMoves.length === 0) {
+              const inCheck = isKingInCheck(nextBoard, 'w');
+              setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: 'w' }));
+              handleGameOver(
+                inCheck ? currentMatch.black.uid : 'draw',
+                inCheck ? t('চেকমেট! আপনি হেরে গেছেন', 'Checkmate! You lost') : t('ড্র (Stalemate)', 'Draw (Stalemate)')
+              );
+            } else {
+              setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: 'w' }));
+            }
+          }, 650);
+          return () => clearTimeout(botTimer);
         }
-        const nextBoard = applyMoveToBoard(currentMatch.board, aiMove.from, aiMove.to);
-        const playerMoves = getAllLegalMovesForColor(nextBoard, 'w');
-        if (playerMoves.length === 0) {
-        const inCheck = isKingInCheck(nextBoard, 'w');
-        setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: 'w' }));
-        handleGameOver(
-        inCheck ? currentMatch.black.uid : 'draw',
-        inCheck ? t('চেকমেট! আপনি হেরে গেছেন', 'Checkmate! You lost') : t('ড্র (Stalemate)', 'Draw (Stalemate)')
-        );
-        } else {
-        setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: 'w' }));
-        }
-        }, 650);
-        return () => clearTimeout(botTimer);
-        }
-        }, [currentMatch]);
-        
-        const handleSquareClick = async (r, c) => {
+      }, [currentMatch]);
+
+      const handleSquareClick = async (r, c) => {
         if (!currentMatch || currentMatch.status !== 'active') return;
         const activeUid = user?.uid || currentMatch.white.uid;
         const myColor = currentMatch.white.uid === activeUid ? 'w' : 'b';
         if (currentMatch.turn !== myColor) return;
-        
+
         const clickedPiece = currentMatch.board[r][c];
         if (selectedSquare) {
-        const isMoveValid = validMoves.some(([vr, vc]) => vr === r && vc === c);
-        if (isMoveValid) {
-        const nextBoard = applyMoveToBoard(currentMatch.board, selectedSquare, [r, c]);
-        const nextTurn = myColor === 'w' ? 'b' : 'w';
-        setSelectedSquare(null);
-        setValidMoves([]);
-        
-        const oppMoves = getAllLegalMovesForColor(nextBoard, nextTurn);
-        let gameEnded = false;
-        let winnerUid = null;
-        let endReason = '';
-        
-        if (oppMoves.length === 0) {
-        gameEnded = true;
-        const inCheck = isKingInCheck(nextBoard, nextTurn);
-        if (inCheck) {
-        winnerUid = activeUid;
-        endReason = t('চেকমেট! দুর্দান্ত জয়', 'Checkmate! Great victory');
-        } else {
-        winnerUid = 'draw';
-        endReason = t('ড্র (Stalemate)', 'Draw (Stalemate)');
+          const isMoveValid = validMoves.some(([vr, vc]) => vr === r && vc === c);
+          if (isMoveValid) {
+            const nextBoard = applyMoveToBoard(currentMatch.board, selectedSquare, [r, c]);
+            const nextTurn = myColor === 'w' ? 'b' : 'w';
+            setSelectedSquare(null);
+            setValidMoves([]);
+
+            const oppMoves = getAllLegalMovesForColor(nextBoard, nextTurn);
+            let gameEnded = false;
+            let winnerUid = null;
+            let endReason = '';
+
+            if (oppMoves.length === 0) {
+              gameEnded = true;
+              const inCheck = isKingInCheck(nextBoard, nextTurn);
+              if (inCheck) {
+                winnerUid = activeUid;
+                endReason = t('চেকমেট! দুর্দান্ত জয়', 'Checkmate! Great victory');
+              } else {
+                winnerUid = 'draw';
+                endReason = t('ড্র (Stalemate)', 'Draw (Stalemate)');
+              }
+            }
+
+            if (currentMatch.isBot || !fbReady || dbStatus !== 'connected') {
+              setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: nextTurn }));
+              if (gameEnded) handleGameOver(winnerUid, endReason);
+            } else {
+              try {
+                const { db, doc, updateDoc } = window.RewineFirebase;
+                await updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
+                  boardJson: JSON.stringify(nextBoard),
+                  turn: nextTurn,
+                  ...(gameEnded ? { status: 'finished', winner: winnerUid, reason: endReason } : {})
+                });
+                if (gameEnded) handleGameOver(winnerUid, endReason);
+              } catch {
+                setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: nextTurn }));
+                if (gameEnded) handleGameOver(winnerUid, endReason);
+              }
+            }
+            return;
+          }
         }
-        }
-        
-        if (currentMatch.isBot || !fbReady || dbStatus !== 'connected') {
-        setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: nextTurn }));
-        if (gameEnded) handleGameOver(winnerUid, endReason);
-        } else {
-        try {
-        const { db, doc, updateDoc } = window.RewineFirebase;
-        await updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
-        boardJson: JSON.stringify(nextBoard),
-        turn: nextTurn,
-        ...(gameEnded ? { status: 'finished', winner: winnerUid, reason: endReason } : {})
-        });
-        if (gameEnded) handleGameOver(winnerUid, endReason);
-        } catch {
-        setCurrentMatch(prev => ({ ...prev, board: nextBoard, turn: nextTurn }));
-        if (gameEnded) handleGameOver(winnerUid, endReason);
-        }
-        }
-        return;
-        }
-        }
-        
+
         if (clickedPiece && clickedPiece[0] === myColor) {
-        setSelectedSquare([r, c]);
-        setValidMoves(getLegalMoves(currentMatch.board, r, c));
+          setSelectedSquare([r, c]);
+          setValidMoves(getLegalMoves(currentMatch.board, r, c));
         } else {
-        setSelectedSquare(null);
-        setValidMoves([]);
+          setSelectedSquare(null);
+          setValidMoves([]);
         }
-        };
-        
-        const handleGameOver = async (winnerUid, reason) => {
+      };
+
+      const handleGameOver = async (winnerUid, reason) => {
         if (!currentMatch || currentMatch.status === 'finished') return;
         const activeUid = user?.uid || currentMatch.white.uid;
         const profile = userDataRef.current || { uid: activeUid, username: currentMatch.white.username, points: 0, wins: 0, losses: 0 };
-        
+
         setCurrentMatch(prev => ({ ...prev, status: 'finished', winner: winnerUid, reason }));
-        
+
         const isDraw = winnerUid === 'draw';
         const didIWin = winnerUid === activeUid;
         const wagerAmt = currentMatch.wager;
-        
+
         if (currentMatch.isDemo) {
-        if (!isDraw) {
-        setDemoPoints(prev => didIWin ? prev + wagerAmt : Math.max(0, prev - wagerAmt));
+          if (!isDraw) setDemoPoints(prev => didIWin ? prev + wagerAmt : Math.max(0, prev - wagerAmt));
+          setGameResultModal({ isDemo: true, didIWin, isDraw, reason, amount: wagerAmt, opponent: currentMatch.black.username });
+          return;
         }
-        setGameResultModal({
-        isDemo: true,
-        didIWin,
-        isDraw,
-        reason,
-        amount: wagerAmt,
-        opponent: currentMatch.black.username
-        });
-        return;
-        }
-        
+
         const oppObj = currentMatch.white.uid === activeUid ? currentMatch.black : currentMatch.white;
         const newPoints = isDraw
-        ? (profile.points || 0)
-        : didIWin
-        ? (profile.points || 0) + wagerAmt
-        : Math.max(0, (profile.points || 0) - wagerAmt);
-        
+          ? (profile.points || 0)
+          : didIWin
+          ? (profile.points || 0) + wagerAmt
+          : Math.max(0, (profile.points || 0) - wagerAmt);
+
         const updatedProfile = {
-        ...profile,
-        points: newPoints,
-        wins: !isDraw && didIWin ? (profile.wins || 0) + 1 : (profile.wins || 0),
-        losses: !isDraw && !didIWin ? (profile.losses || 0) + 1 : (profile.losses || 0)
+          ...profile,
+          points: newPoints,
+          wins: !isDraw && didIWin ? (profile.wins || 0) + 1 : (profile.wins || 0),
+          losses: !isDraw && !didIWin ? (profile.losses || 0) + 1 : (profile.losses || 0)
         };
-        
+
         setUserData(updatedProfile);
         saveLocalState({ userData: updatedProfile });
-        
+
         const histItem = {
-        id: `hist_${Date.now()}`,
-        matchId: currentMatch.matchId,
-        players: [activeUid, oppObj.uid],
-        winnerUid,
-        whiteName: currentMatch.white.username,
-        blackName: currentMatch.black.username,
-        wager: wagerAmt,
-        reason,
-        timestamp: Date.now()
+          id: `hist_${Date.now()}`,
+          matchId: currentMatch.matchId,
+          players: [activeUid, oppObj.uid],
+          winnerUid,
+          whiteName: currentMatch.white.username,
+          blackName: currentMatch.black.username,
+          wager: wagerAmt,
+          reason,
+          timestamp: Date.now()
         };
-        
+
         setMatchHistory(prev => {
-        const nextList = [histItem, ...prev];
-        saveLocalState({ matchHistory: nextList });
-        return nextList;
+          const nextList = [histItem, ...prev];
+          saveLocalState({ matchHistory: nextList });
+          return nextList;
         });
-        
+
         if (fbReady && window.RewineFirebase && dbStatus === 'connected') {
-        try {
-        const { db, collection, doc, updateDoc, addDoc } = window.RewineFirebase;
-        if (!isDraw) {
-        await updateDoc(doc(db, 'rewine_users', activeUid), {
-        points: newPoints,
-        wins: updatedProfile.wins,
-        losses: updatedProfile.losses
-        }).catch(() => {});
+          try {
+            const { db, collection, doc, updateDoc, addDoc } = window.RewineFirebase;
+            if (!isDraw) {
+              await updateDoc(doc(db, 'rewine_users', activeUid), {
+                points: newPoints,
+                wins: updatedProfile.wins,
+                losses: updatedProfile.losses
+              }).catch(() => {});
+            }
+            await addDoc(collection(db, 'rewine_history'), histItem).catch(() => {});
+          } catch {}
         }
-        await addDoc(collection(db, 'rewine_history'), histItem).catch(() => {});
-        } catch {}
-        }
-        
-        setGameResultModal({
-        isDemo: false,
-        didIWin,
-        isDraw,
-        reason,
-        amount: wagerAmt,
-        opponent: oppObj.username
-        });
-        };
-        
-        useEffect(() => {
+
+        setGameResultModal({ isDemo: false, didIWin, isDraw, reason, amount: wagerAmt, opponent: oppObj.username });
+      };
+
+      useEffect(() => {
         if (!currentMatch || currentMatch.isBot || currentMatch.isDemo) return;
         const request = currentMatch.rematchRequest;
         if (request?.status === 'pending' && request.fromUid !== (user?.uid || '')) {
-        setRematchPrompt(request);
+          setRematchPrompt(request);
         } else if (request?.status === 'declined' && request.fromUid === (user?.uid || '')) {
-        showToast(t('প্রতিপক্ষ পুনরায় খেলার অনুরোধ গ্রহণ করেনি।', 'Opponent declined the rematch request.'), 'error');
-        setRematchPrompt(null);
+          showToast(t('প্রতিপক্ষ পুনরায় খেলার অনুরোধ গ্রহণ করেনি।', 'Opponent declined the rematch request.'), 'error');
+          setRematchPrompt(null);
         } else {
-        setRematchPrompt(null);
+          setRematchPrompt(null);
         }
         if (currentMatch.rematchMatchId && currentMatch.status === 'finished') {
-        setGameResultModal(null);
-        startListeningToMatch(currentMatch.rematchMatchId);
+          setGameResultModal(null);
+          startListeningToMatch(currentMatch.rematchMatchId);
         }
-        }, [currentMatch?.rematchRequest?.status, currentMatch?.rematchMatchId, currentMatch?.status]);
-        
-        const requestRematch = async () => {
+      }, [currentMatch?.rematchRequest?.status, currentMatch?.rematchMatchId, currentMatch?.status]);
+
+      const requestRematch = async () => {
         if (!currentMatch) return;
         if (currentMatch.isBot || currentMatch.isDemo) {
-        setGameResultModal(null);
-        startInstantBotMatch(!!currentMatch.isDemo, user, userDataRef.current || userData);
-        return;
+          setGameResultModal(null);
+          startInstantBotMatch(!!currentMatch.isDemo, user, userDataRef.current || userData);
+          return;
         }
         if (!fbReady || dbStatus !== 'connected') {
-        showToast(t('রিম্যাচের জন্য ইন্টারনেট সংযোগ প্রয়োজন।', 'Internet connection is required for a rematch.'), 'error');
-        return;
+          showToast(t('রিম্যাচের জন্য ইন্টারনেট সংযোগ প্রয়োজন।', 'Internet connection is required for a rematch.'), 'error');
+          return;
         }
         try {
-        const { db, doc, updateDoc } = window.RewineFirebase;
-        const activeUid = user?.uid;
-        await updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
-        rematchRequest: { status: 'pending', fromUid: activeUid, fromName: currentMatch.white.uid === activeUid ? currentMatch.white.username : currentMatch.black.username, createdAt: Date.now() }
-        });
-        showToast(t('পুনরায় খেলার অনুরোধ পাঠানো হয়েছে।', 'Rematch request sent.'));
+          const { db, doc, updateDoc } = window.RewineFirebase;
+          const activeUid = user?.uid;
+          await updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
+            rematchRequest: {
+              status: 'pending',
+              fromUid: activeUid,
+              fromName: currentMatch.white.uid === activeUid ? currentMatch.white.username : currentMatch.black.username,
+              createdAt: Date.now()
+            }
+          });
+          showToast(t('পুনরায় খেলার অনুরোধ পাঠানো হয়েছে।', 'Rematch request sent.'));
         } catch {
-        showToast(t('অনুরোধ পাঠানো যায়নি।', 'Could not send rematch request.'), 'error');
+          showToast(t('অনুরোধ পাঠানো যায়নি।', 'Could not send rematch request.'), 'error');
         }
-        };
-        
-        const respondRematch = async (accept) => {
+      };
+
+      const respondRematch = async (accept) => {
         if (!currentMatch || !rematchPrompt) return;
         try {
-        const { db, doc, updateDoc, setDoc } = window.RewineFirebase;
-        const activeUid = user?.uid;
-        if (!accept) {
-        await updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
-        rematchRequest: { ...rematchPrompt, status: 'declined', declinedBy: activeUid }
-        });
-        setRematchPrompt(null);
-        return;
-        }
-        const newId = `rematch_${Date.now()}_${activeUid.slice(0, 5)}`;
-        const nextMatch = {
-        matchId: newId, isDemo: false, isBot: false, wager: currentMatch.wager || 0,
-        white: currentMatch.white, black: currentMatch.black,
-        boardJson: JSON.stringify(INITIAL_BOARD), turn: 'w', status: 'active',
-        winner: null, reason: '', createdAt: Date.now(), rematchOf: currentMatch.matchId
-        };
-        await setDoc(doc(db, 'rewine_matches', newId), nextMatch);
-        await updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
-        rematchRequest: { ...rematchPrompt, status: 'accepted', acceptedBy: activeUid },
-        rematchMatchId: newId
-        });
-        setRematchPrompt(null);
-        setGameResultModal(null);
-        startListeningToMatch(newId);
+          const { db, doc, updateDoc, setDoc } = window.RewineFirebase;
+          const activeUid = user?.uid;
+          if (!accept) {
+            await updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
+              rematchRequest: { ...rematchPrompt, status: 'declined', declinedBy: activeUid }
+            });
+            setRematchPrompt(null);
+            return;
+          }
+          const newId = `rematch_${Date.now()}_${activeUid.slice(0, 5)}`;
+          const nextMatch = {
+            matchId: newId, isDemo: false, isBot: false, wager: currentMatch.wager || 0,
+            white: currentMatch.white, black: currentMatch.black,
+            boardJson: JSON.stringify(INITIAL_BOARD), turn: 'w', status: 'active',
+            winner: null, reason: '', createdAt: Date.now(), rematchOf: currentMatch.matchId
+          };
+          await setDoc(doc(db, 'rewine_matches', newId), nextMatch);
+          await updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
+            rematchRequest: { ...rematchPrompt, status: 'accepted', acceptedBy: activeUid },
+            rematchMatchId: newId
+          });
+          setRematchPrompt(null);
+          setGameResultModal(null);
+          startListeningToMatch(newId);
         } catch {
-        showToast(t('নতুন ম্যাচ শুরু করা যায়নি।', 'Could not start the new match.'), 'error');
+          showToast(t('নতুন ম্যাচ শুরু করা যায়নি।', 'Could not start the new match.'), 'error');
         }
-        };
-        
-        const handleResign = async () => {
+      };
+
+      const handleResign = async () => {
         if (!currentMatch || currentMatch.status !== 'active') return;
         const activeUid = user?.uid || currentMatch.white.uid;
         const oppUid = currentMatch.white.uid === activeUid ? currentMatch.black.uid : currentMatch.white.uid;
         if (!currentMatch.isBot && fbReady && window.RewineFirebase && dbStatus === 'connected') {
-        const { db, doc, updateDoc } = window.RewineFirebase;
-        updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
-        status: 'finished',
-        winner: oppUid,
-        reason: t('প্রতিপক্ষ হার মেনে নিয়েছে (Resigned)', 'Opponent resigned')
-        }).catch(() => {});
+          const { db, doc, updateDoc } = window.RewineFirebase;
+          updateDoc(doc(db, 'rewine_matches', currentMatch.matchId), {
+            status: 'finished',
+            winner: oppUid,
+            reason: t('প্রতিপক্ষ হার মেনে নিয়েছে (Resigned)', 'Opponent resigned')
+          }).catch(() => {});
         }
         handleGameOver(oppUid, t('আপনি হার মেনে নিয়েছেন (Resigned)', 'You resigned'));
-        };
-        
-        const calculatedServiceFee = txType === 'withdraw' ? Number(((txAmount * WITHDRAW_FEE_PERCENT) / 100).toFixed(2)) : 0;
-        const calculatedNetBdt = txType === 'withdraw' ? Number((txAmount - calculatedServiceFee).toFixed(2)) : txAmount;
-        
-        const handleWalletSubmit = async (e) => {
+      };
+
+      const calculatedServiceFee = txType === 'withdraw' ? Number(((txAmount * WITHDRAW_FEE_PERCENT) / 100).toFixed(2)) : 0;
+      const calculatedNetBdt = txType === 'withdraw' ? Number((txAmount - calculatedServiceFee).toFixed(2)) : txAmount;
+
+      const handleWalletSubmit = async (e) => {
         e.preventDefault();
-        
         if (accountMode === 'demo') {
-        showToast(t('ডেমো অ্যাকাউন্টের ৫০ পয়েন্ট উইথড্র বা অ্যাড করা যায় না! অরিজিনাল অ্যাকাউন্ট সিলেক্ট করুন।', 'Demo points cannot be added or withdrawn! Switch to Real Account.'), 'error');
-        return;
+          showToast(t('ডেমো অ্যাকাউন্টের ৫০ পয়েন্ট উইথড্র বা অ্যাড করা যায় না!', 'Demo points cannot be added or withdrawn!'), 'error');
+          return;
         }
-        
         const amt = Number(txAmount);
-        if (!amt || amt <= 0) {
-        showToast(t('সঠিক পয়েন্ট পরিমাণ লিখুন', 'Please enter a valid point amount'), 'error');
-        return;
+        if (!amt || amt <= 0 || !accountNumber.trim() || (txType === 'add' && !trxId.trim())) {
+          showToast(t('সব তথ্য সঠিকভাবে পূরণ করুন', 'Please fill in all fields properly'), 'error');
+          return;
         }
-        
-        if (!accountNumber.trim()) {
-        showToast(t('পেমেন্ট নম্বর লিখুন', 'Please enter your payment number'), 'error');
-        return;
-        }
-        
-        if (txType === 'add' && !trxId.trim()) {
-        showToast(t('ট্রানজেকশন আইডি (TrxID) লিখুন', 'Please enter the Transaction ID (TrxID)'), 'error');
-        return;
-        }
-        
         const activeUid = user?.uid || `guest_${Date.now().toString(36)}`;
         const profile = userData || await ensureUserProfile(activeUid);
-        
         if (txType === 'withdraw' && amt > (profile.points || 0)) {
-        showToast(t('আপনার অরিজিনাল ওয়ালেটে পর্যাপ্ত পয়েন্ট নেই!', 'Not enough points in your real wallet!'), 'error');
-        return;
+          showToast(t('আপনার অরিজিনাল ওয়ালেটে পর্যাপ্ত পয়েন্ট নেই!', 'Not enough points in your real wallet!'), 'error');
+          return;
         }
-        
         const newTxRecord = {
-        uid: activeUid,
-        username: profile.username,
-        type: txType,
-        amount: amt,
-        serviceFeePercent: txType === 'withdraw' ? WITHDRAW_FEE_PERCENT : 0,
-        serviceFeePoints: calculatedServiceFee,
-        netBdtAmount: calculatedNetBdt,
-        rateText: '1 পয়েন্ট = ১ BDT',
-        method: paymentMethod,
-        accountNumber: accountNumber.trim(),
-        trxId: txType === 'add' ? trxId.trim() : 'N/A',
-        status: 'pending',
-        createdAtMs: Date.now()
+          uid: activeUid,
+          username: profile.username,
+          type: txType,
+          amount: amt,
+          serviceFeePercent: txType === 'withdraw' ? WITHDRAW_FEE_PERCENT : 0,
+          serviceFeePoints: calculatedServiceFee,
+          netBdtAmount: calculatedNetBdt,
+          rateText: '1 পয়েন্ট = ১ BDT',
+          method: paymentMethod,
+          accountNumber: accountNumber.trim(),
+          trxId: txType === 'add' ? trxId.trim() : 'N/A',
+          status: 'pending',
+          createdAtMs: Date.now()
         };
-        
-        let savedToCloud = false;
         let savedDocId = `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         if (fbReady && window.RewineFirebase) {
-        try {
-        const { db, collection, doc, setDoc, getDoc, updateDoc, addDoc, serverTimestamp } = window.RewineFirebase;
-        const userRef = doc(db, 'rewine_users', activeUid);
-        const snap = await getDoc(userRef);
-        if (!snap.exists()) {
-        await setDoc(userRef, { ...profile, createdAt: serverTimestamp() });
+          try {
+            const { db, collection, doc, setDoc, getDoc, updateDoc, addDoc, serverTimestamp } = window.RewineFirebase;
+            const userRef = doc(db, 'rewine_users', activeUid);
+            const snap = await getDoc(userRef);
+            if (!snap.exists()) await setDoc(userRef, { ...profile, createdAt: serverTimestamp() });
+            const addedRef = await addDoc(collection(db, 'rewine_transactions'), newTxRecord);
+            savedDocId = addedRef.id;
+            if (txType === 'withdraw') await updateDoc(userRef, { points: (profile.points || 0) - amt });
+            setDbStatus('connected');
+          } catch { setDbStatus('local'); }
         }
-        const addedRef = await addDoc(collection(db, 'rewine_transactions'), newTxRecord);
-        savedDocId = addedRef.id;
         if (txType === 'withdraw') {
-        await updateDoc(userRef, { points: (profile.points || 0) - amt });
+          const updatedProfile = { ...profile, points: (profile.points || 0) - amt };
+          setUserData(updatedProfile);
+          saveLocalState({ userData: updatedProfile });
         }
-        savedToCloud = true;
-        setDbStatus('connected');
-        } catch {
-        setDbStatus('local');
-        }
-        }
-        
-        const localTxRecord = { ...newTxRecord, id: savedDocId, docId: savedDocId };
-        
-        if (txType === 'withdraw') {
-        const updatedProfile = { ...profile, points: (profile.points || 0) - amt };
-        setUserData(updatedProfile);
-        saveLocalState({ userData: updatedProfile });
-        }
-        
         setUserTransactions(prev => {
-        const exists = prev.some(item => (item.docId || item.id) === savedDocId);
-        const nextList = exists ? prev : [localTxRecord, ...prev];
-        saveLocalState({ userTransactions: nextList });
-        return nextList;
+          const nextList = [{ ...newTxRecord, id: savedDocId, docId: savedDocId }, ...prev];
+          saveLocalState({ userTransactions: nextList });
+          return nextList;
         });
-        
         setAccountNumber('');
         setTrxId('');
-        showToast(
-        txType === 'add'
-        ? t(
-        `অ্যাড পয়েন্ট রিকোয়েস্ট (${amt} PTS) জমা হয়েছে!${savedToCloud ? ' (ডাটাবেজ)' : ' (শুধু এই ডিভাইসে)'}`,
-        `Add point request (${amt} PTS) submitted!${savedToCloud ? ' (Database)' : ' (Local only)'}`
-        )
-        : t(
-        `উইথড্র রিকোয়েস্ট (${amt} PTS → নেট ${calculatedNetBdt} BDT) জমা হয়েছে!`,
-        `Withdraw request (${amt} PTS → Net ${calculatedNetBdt} BDT) submitted!`
-        )
-        );
-        };
-        
-        const handleAdminTxAction = async (tx, action) => {
-        if (!fbReady || !window.RewineFirebase || dbStatus !== 'connected') {
-        showToast(t('ডাটাবেজ কানেক্ট নেই।', 'Database not connected.'), 'error');
-        return;
-        }
+        showToast(t('রিকোয়েস্ট জমা হয়েছে!', 'Request submitted!'));
+      };
+
+      const handleAdminTxAction = async (tx, action) => {
+        if (!fbReady || !window.RewineFirebase || dbStatus !== 'connected') return;
         try {
-        const { db, doc, runTransaction } = window.RewineFirebase;
-        const txDocId = tx.docId || tx.id;
-        await runTransaction(db, async (trx) => {
-        const txRef = doc(db, 'rewine_transactions', txDocId);
-        const txSnap = await trx.get(txRef);
-        if (!txSnap.exists()) throw new Error('tx-missing');
-        
-        const d = txSnap.data();
-        if (d.status !== 'pending') throw new Error('not-pending');
-        
-        const targetUid = d.uid || tx.uid;
-        const amt = Number(d.amount) || 0;
-        const userRef = targetUid ? doc(db, 'rewine_users', targetUid) : null;
-        const userSnap = userRef ? await trx.get(userRef) : null;
-        
-        const shouldCredit =
-        (d.type === 'add' && action === 'approved') ||
-        (d.type === 'withdraw' && action === 'rejected');
-        
-        if (shouldCredit) {
-        if (!userSnap || !userSnap.exists()) {
-        throw new Error('user-missing');
-        }
-        const currentPoints = Number(userSnap.data().points) || 0;
-        trx.update(userRef, { points: currentPoints + amt });
-        }
-        
-        trx.update(txRef, {
-        status: action,
-        reviewedAtMs: Date.now()
-        });
-        });
-        
-        showToast(
-        action === 'approved'
-        ? t('অনুমোদন হয়েছে।', 'Approved.')
-        : t('বাতিল হয়েছে।', 'Rejected.')
-        );
+          const { db, doc, runTransaction } = window.RewineFirebase;
+          const txDocId = tx.docId || tx.id;
+          await runTransaction(db, async (trx) => {
+            const txRef = doc(db, 'rewine_transactions', txDocId);
+            const txSnap = await trx.get(txRef);
+            if (!txSnap.exists()) throw new Error('tx-missing');
+            const d = txSnap.data();
+            if (d.status !== 'pending') throw new Error('not-pending');
+            const targetUid = d.uid || tx.uid;
+            const amt = Number(d.amount) || 0;
+            const userRef = targetUid ? doc(db, 'rewine_users', targetUid) : null;
+            const userSnap = userRef ? await trx.get(userRef) : null;
+            const shouldCredit = (d.type === 'add' && action === 'approved') || (d.type === 'withdraw' && action === 'rejected');
+            if (shouldCredit && userSnap?.exists()) {
+              trx.update(userRef, { points: (Number(userSnap.data().points) || 0) + amt });
+            }
+            trx.update(txRef, { status: action, reviewedAtMs: Date.now() });
+          });
+          showToast(action === 'approved' ? t('অনুমোদন হয়েছে।', 'Approved.') : t('বাতিল হয়েছে।', 'Rejected.'));
         } catch (err) {
-        console.error('Admin tx action error:', err);
-        const reasonMap = {
-        'tx-missing': t('ট্রানজেকশন পাওয়া যায়নি', 'Transaction not found'),
-        'not-pending': t('এটি আর পেন্ডিং নেই', 'Already processed'),
-        'user-missing': t('ইউজারের প্রোফাইল (UID) পাওয়া যায়নি', 'User profile not found'),
-        'permission-denied': t('Firestore Rule পারমিশন নেই', 'Firestore permission denied')
-        };
-        const msg = reasonMap[err?.code] || reasonMap[err?.message] || (err?.message || 'Error');
-        showToast(`${t('অ্যাডমিন অ্যাকশন ব্যর্থ হয়েছে', 'Admin action failed')}: ${msg}`, 'error');
+          showToast(err?.message || 'Error', 'error');
         }
-        };
-        
-        const handleAdminPoints = async (targetUid, mode) => {
+      };
+
+      const handleAdminPoints = async (targetUid, mode) => {
         const val = Math.floor(Number(editingPoints[targetUid]));
-        if (!editingPoints[targetUid] || val < 0 || !Number.isFinite(val)) {
-        showToast(t('সঠিক পয়েন্ট লিখুন', 'Enter a valid number'), 'error');
-        return;
-        }
-        if (!fbReady || dbStatus !== 'connected') {
-        showToast(t('ডাটাবেজ কানেক্ট নেই।', 'Database not connected.'), 'error');
-        return;
-        }
+        if (!editingPoints[targetUid] || val < 0 || !Number.isFinite(val)) return;
         try {
-        const { db, doc, runTransaction } = window.RewineFirebase;
-        await runTransaction(db, async (trx) => {
-        const ref = doc(db, 'rewine_users', targetUid);
-        const snap = await trx.get(ref);
-        if (!snap.exists()) throw new Error('missing');
-        const cur = snap.data().points || 0;
-        const next = mode === 'add' ? cur + val : mode === 'sub' ? Math.max(0, cur - val) : val;
-        trx.update(ref, { points: next });
-        });
-        setEditingPoints(prev => ({ ...prev, [targetUid]: '' }));
-        showToast(t('পয়েন্ট আপডেট হয়েছে!', 'Points updated!'));
-        } catch {
-        showToast(t('পয়েন্ট আপডেট ব্যর্থ হয়েছে', 'Failed to update points'), 'error');
-        }
-        };
-        
-        const handleProfileSave = async (e) => {
+          const { db, doc, runTransaction } = window.RewineFirebase;
+          await runTransaction(db, async (trx) => {
+            const ref = doc(db, 'rewine_users', targetUid);
+            const snap = await trx.get(ref);
+            if (!snap.exists()) throw new Error('missing');
+            const cur = snap.data().points || 0;
+            const next = mode === 'add' ? cur + val : mode === 'sub' ? Math.max(0, cur - val) : val;
+            trx.update(ref, { points: next });
+          });
+          setEditingPoints(prev => ({ ...prev, [targetUid]: '' }));
+          showToast(t('পয়েন্ট আপডেট হয়েছে!', 'Points updated!'));
+        } catch { showToast('Failed', 'error'); }
+      };
+
+      const handleProfileSave = async (e) => {
         e.preventDefault();
         const nextUsername = editUsername.trim();
         const nextEmail = editEmail.trim().toLowerCase();
         const nextCountry = editCountry.trim();
         const nextAvatar = editAvatar.trim() || userData?.avatar || makePresetAvatar(AVATAR_PRESETS[0]);
         const nextPasswordInput = editPassword.trim();
-        
-        if (!nextUsername) {
-        alert(t('ইউজারনেম লিখুন!', 'Please enter a username!'));
-        return;
-        }
-        if (!nextEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
-        alert(t('সঠিক ইমেইল ঠিকানা লিখুন!', 'Please enter a valid email address!'));
-        return;
-        }
-        if (!nextCountry) {
-        alert(t('আপনার Country ড্রপডাউন থেকে নির্বাচন করুন!', 'Please select your country from the dropdown!'));
-        return;
-        }
-        if (!fbReady || !window.RewineFirebase) {
-        showToast(t('ইমেইল ভেরিফিকেশনের জন্য Firebase সংযোগ প্রয়োজন।', 'Firebase connection is required for email verification.'), 'error');
-        return;
-        }
-        
+        if (!nextUsername || !nextEmail || !nextCountry) return;
+
         const {
-        db, auth, doc, setDoc, getDoc, serverTimestamp, collection, query, where, getDocs,
-        linkWithCredential, EmailAuthProvider, sendEmailVerification, reload,
-        fetchSignInMethodsForEmail
+          db, auth, doc, setDoc, getDoc, serverTimestamp, collection, query, where, getDocs,
+          linkWithCredential, EmailAuthProvider, sendEmailVerification, reload, fetchSignInMethodsForEmail
         } = window.RewineFirebase;
-        
+
         let firebaseUser = auth.currentUser;
-        if (!firebaseUser) {
-        alert(t('আগে লগইন করুন অথবা পেজ রিফ্রেশ করুন।', 'Please log in or refresh the page first.'));
-        return;
-        }
-        
+        if (!firebaseUser) return;
+
         try {
-        const methods = await fetchSignInMethodsForEmail(auth, nextEmail);
-        const isOwnCurrentEmail = (firebaseUser.email || '').toLowerCase() === nextEmail;
-        if (methods && methods.length > 0 && !isOwnCurrentEmail) {
-        alert(t('এই ইমেইল দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট আছে! নতুন অ্যাকাউন্ট তৈরি করা যাবে না — অনুগ্রহ করে লগইন করুন।', 'An account already exists with this email! Please log in.'));
-        setAuthView('login');
-        setLoginEmail(nextEmail);
-        showToast(t('একই ইমেইলে দ্বিতীয় অ্যাকাউন্ট অনুমোদিত নয়।', 'Duplicate email accounts are not allowed.'), 'error');
-        return;
-        }
+          const methods = await fetchSignInMethodsForEmail(auth, nextEmail);
+          const isOwnCurrentEmail = (firebaseUser.email || '').toLowerCase() === nextEmail;
+          if (methods && methods.length > 0 && !isOwnCurrentEmail) {
+            alert(t('এই ইমেইল দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট আছে!', 'An account already exists with this email!'));
+            return;
+          }
         } catch {}
-        
-        try {
-        const emailCheck = await getDocs(query(collection(db, 'rewine_users'), where('email', '==', nextEmail)));
-        const duplicate = emailCheck.docs.find(item => item.id !== firebaseUser.uid);
-        if (duplicate) {
-        alert(t('এই ইমেইলটি ইতিমধ্যে অন্য একটি প্রোফাইলে সংরক্ষিত আছে! নতুন অ্যাকাউন্ট তৈরি করা যাবে না।', 'This email is already saved in another profile!'));
-        setAuthView('login');
-        setLoginEmail(nextEmail);
-        showToast(t('এই ইমেইলটি অন্য অ্যাকাউন্টে ব্যবহৃত।', 'Email already in use.'), 'error');
-        return;
-        }
-        } catch {}
-        
+
         let ipHash = null;
         if (firebaseUser.isAnonymous) {
-        ipHash = await getClientIpHash();
-        if (ipHash) {
-        try {
-        const ipRef = doc(db, 'rewine_ip_locks', ipHash);
-        const ipSnap = await getDoc(ipRef);
-        if (ipSnap.exists() && ipSnap.data()?.uid && ipSnap.data().uid !== firebaseUser.uid) {
-        alert(t('এই ফোন/নেটওয়ার্ক IP থেকে ইতিমধ্যে একটি অ্যাকাউন্ট তৈরি হয়েছে! একটি IP দিয়ে দ্বিতীয় অ্যাকাউন্ট তৈরি করা যাবে না।', 'An account has already been created from this phone/network IP!'));
-        showToast(t('এক IP-তে একটি অ্যাকাউন্ট সীমা সক্রিয়।', 'One account per IP limit active.'), 'error');
-        return;
-        }
-        } catch {}
-        }
-        }
-        
-        try {
-        if (firebaseUser.isAnonymous) {
-        if (!nextPasswordInput || nextPasswordInput.length < 6) {
-        alert(t('ইমেইল অ্যাকাউন্ট তৈরি করতে কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন!', 'Please enter a password of at least 6 characters!'));
-        return;
-        }
-        const credential = EmailAuthProvider.credential(nextEmail, nextPasswordInput);
-        const linked = await linkWithCredential(firebaseUser, credential);
-        firebaseUser = linked.user;
-        await sendEmailVerification(firebaseUser);
-        showToast(t('ভেরিফিকেশন ইমেইল পাঠানো হয়েছে। ইনবক্স/Spam চেক করুন।', 'Verification email sent. Check Inbox/Spam.'));
+          ipHash = await getClientIpHash();
+          if (ipHash) {
+            try {
+              const ipSnap = await getDoc(doc(db, 'rewine_ip_locks', ipHash));
+              if (ipSnap.exists() && ipSnap.data()?.uid && ipSnap.data().uid !== firebaseUser.uid) {
+                alert(t('এক IP-তে একটি অ্যাকাউন্ট সীমা সক্রিয়।', 'One account per IP limit active.'));
+                return;
+              }
+            } catch {}
+          }
+          if (!nextPasswordInput || nextPasswordInput.length < 6) {
+            alert(t('কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন!', 'Enter at least 6 characters password!'));
+            return;
+          }
+          const linked = await linkWithCredential(firebaseUser, EmailAuthProvider.credential(nextEmail, nextPasswordInput));
+          firebaseUser = linked.user;
+          await sendEmailVerification(firebaseUser);
         } else {
-        await reload(firebaseUser);
-        firebaseUser = auth.currentUser;
-        if ((firebaseUser.email || '').toLowerCase() !== nextEmail) {
-        alert(t('এই অ্যাকাউন্টের লগইন ইমেইল পরিবর্তন করা যাবে না।', 'Cannot change the login email of this account.'));
-        return;
+          await reload(firebaseUser);
+          firebaseUser = auth.currentUser;
         }
-        if (!firebaseUser.emailVerified) {
-        await sendEmailVerification(firebaseUser);
-        showToast(t('ভেরিফিকেশন ইমেইল আবার পাঠানো হয়েছে।', 'Verification email sent again.'));
-        }
-        }
-        } catch (authError) {
-        console.error('Email account / verification error:', authError);
-        if (authError.code === 'auth/email-already-in-use') {
-        alert(t('এই ইমেইল দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট আছে! দ্বিতীয় অ্যাকাউন্ট তৈরি করা যাবে না — লগইন করুন।', 'An account already exists with this email! Please log in.'));
-        setAuthView('login');
-        setLoginEmail(nextEmail);
-        } else if (authError.code === 'auth/weak-password') {
-        alert(t('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।', 'Password must be at least 6 characters.'));
-        } else if (authError.code === 'auth/invalid-email') {
-        alert(t('ইমেইল ঠিকানাটি সঠিক নয়।', 'Invalid email address.'));
-        } else {
-        showToast(t('ইমেইল ভেরিফিকেশন শুরু করা যায়নি: ', 'Could not start email verification: ') + (authError.message || 'Firebase error'), 'error');
-        }
-        return;
-        }
-        
-        const verified = Boolean(firebaseUser.emailVerified);
+
         const updatedProfile = {
-        ...(userData || { uid: firebaseUser.uid, points: 0, wins: 0, losses: 0 }),
-        uid: firebaseUser.uid,
-        username: nextUsername,
-        email: nextEmail,
-        password: null,
-        emailVerified: verified,
-        country: nextCountry,
-        avatar: nextAvatar,
-        ipHash: userData?.ipHash || ipHash || null,
-        lastActive: Date.now()
+          ...(userData || { uid: firebaseUser.uid, points: 0, wins: 0, losses: 0 }),
+          uid: firebaseUser.uid,
+          username: nextUsername,
+          email: nextEmail,
+          password: null,
+          emailVerified: Boolean(firebaseUser.emailVerified),
+          country: nextCountry,
+          avatar: nextAvatar,
+          ipHash: userData?.ipHash || ipHash || null,
+          lastActive: Date.now()
         };
-        
-        try {
-        await setDoc(doc(db, 'rewine_users', firebaseUser.uid), {
-        uid: firebaseUser.uid,
-        username: nextUsername,
-        email: nextEmail,
-        password: null,
-        emailVerified: verified,
-        country: nextCountry,
-        avatar: nextAvatar,
-        points: updatedProfile.points ?? 0,
-        wins: updatedProfile.wins ?? 0,
-        losses: updatedProfile.losses ?? 0,
-        ipHash: updatedProfile.ipHash,
-        lastActive: Date.now(),
-        updatedAt: serverTimestamp()
-        }, { merge: true });
-        
+
+        await setDoc(doc(db, 'rewine_users', firebaseUser.uid), { ...updatedProfile, updatedAt: serverTimestamp() }, { merge: true });
         if (ipHash) {
-        await setDoc(doc(db, 'rewine_ip_locks', ipHash), {
-        uid: firebaseUser.uid,
-        email: nextEmail,
-        createdAt: serverTimestamp()
-        }, { merge: true }).catch(() => {});
+          await setDoc(doc(db, 'rewine_ip_locks', ipHash), { uid: firebaseUser.uid, email: nextEmail, createdAt: serverTimestamp() }, { merge: true }).catch(() => {});
         }
-        
-        setUser({ uid: firebaseUser.uid, email: nextEmail });
         setUserData(updatedProfile);
-        setEditUsername(nextUsername);
-        setEditEmail(nextEmail);
-        setEditCountry(nextCountry);
-        setEditAvatar(nextAvatar);
         setEditPassword('');
-        saveLocalState({ user: { uid: firebaseUser.uid, email: nextEmail }, userData: updatedProfile });
-        setDbStatus('connected');
-        if (verified) {
-        showToast(t('Username, Email, Country ও প্রোফাইল সেভ হয়েছে!', 'Username, Email, Country and profile saved!'));
-        } else {
-        showToast(t('Username, Email ও Country সেভ হয়েছে! ইমেইলের লিংকে ক্লিক করে ভেরিফাই করুন।', 'Profile saved! Click the link in your email to verify.'));
-        }
-        } catch (err) {
-        console.error('Firestore profile save error:', err);
-        setDbStatus('local');
-        showToast(t('প্রোফাইল ডাটাবেজে সেভ হয়নি। Firestore rules পরীক্ষা করুন।', 'Profile was not saved to database. Check Firestore rules.'), 'error');
-        }
-        };
-        
-        const handleCheckEmailVerification = async () => {
-        try {
-        const { auth, reload } = window.RewineFirebase;
+        showToast(t('প্রোফাইল সেভ হয়েছে!', 'Profile saved!'));
+      };
+
+      const handleCheckEmailVerification = async () => {
+        const { auth, reload, setDoc, doc, serverTimestamp, db } = window.RewineFirebase;
         if (!auth.currentUser) return;
         await reload(auth.currentUser);
-        const current = auth.currentUser;
-        if (!current.emailVerified) {
-        showToast(t('এখনও ভেরিফাই হয়নি। ইমেইলের Verification link-এ ক্লিক করুন।', 'Not verified yet. Click the verification link in your email.'), 'error');
-        return;
+        if (!auth.currentUser.emailVerified) {
+          showToast(t('এখনও ভেরিফাই হয়নি।', 'Not verified yet.'), 'error');
+          return;
         }
-        await window.RewineFirebase.setDoc(
-        window.RewineFirebase.doc(window.RewineFirebase.db, 'rewine_users', current.uid),
-        { email: current.email.toLowerCase(), emailVerified: true, emailVerifiedAt: window.RewineFirebase.serverTimestamp() },
-        { merge: true }
-        );
-        const next = { ...(userData || {}), uid: current.uid, email: current.email.toLowerCase(), emailVerified: true };
-        setUserData(next);
-        saveLocalState({ userData: next });
-        showToast(t('আপনার ইমেইল সফলভাবে ভেরিফাই হয়েছে!', 'Your email has been verified successfully!'));
-        } catch (err) {
-        console.error('Verification check failed:', err);
-        showToast(t('ভেরিফিকেশন স্ট্যাটাস চেক করা যায়নি।', 'Could not check verification status.'), 'error');
-        }
-        };
-        
-        const handleImageUpload = (e) => {
+        await setDoc(doc(db, 'rewine_users', auth.currentUser.uid), { emailVerified: true, emailVerifiedAt: serverTimestamp() }, { merge: true });
+        showToast(t('ইমেইল ভেরিফাই হয়েছে!', 'Email verified!'));
+      };
+
+      const handleImageUpload = (e) => {
         const file = e.target.files?.[0];
-        if (!file) return;
-        if (!file.type.startsWith('image/')) {
-        showToast(t('অনুগ্রহ করে একটি বৈধ ছবি সিলেক্ট করুন!', 'Please select a valid image file!'), 'error');
-        return;
-        }
-        
+        if (!file || !file.type.startsWith('image/')) return;
         const reader = new FileReader();
         reader.onload = (event) => {
-        const img = new Image();
-        img.onload = () => {
-        const MAX_SIZE = 256;
-        let { width, height } = img;
-        if (width > height) {
-        if (width > MAX_SIZE) {
-        height = Math.round((height * MAX_SIZE) / width);
-        width = MAX_SIZE;
-        }
-        } else {
-        if (height > MAX_SIZE) {
-        width = Math.round((width * MAX_SIZE) / height);
-        height = MAX_SIZE;
-        }
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, width, height);
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.72);
-        setEditAvatar(compressedDataUrl);
-        showToast(t('ছবি প্রস্তুত! ডাটাবেজে সেভ করতে "প্রোফাইল সেভ করুন" বাটনে চাপুন।', 'Image ready! Click "Save Profile" to save to database.'));
-        };
-        img.onerror = () => showToast(t('ছবি লোড করা যায়নি। অন্য ছবি চেষ্টা করুন।', 'Could not load image. Try another one.'), 'error');
-        img.src = event.target.result;
+          const img = new Image();
+          img.onload = () => {
+            const MAX_SIZE = 256;
+            let { width, height } = img;
+            if (width > height && width > MAX_SIZE) { height = Math.round((height * MAX_SIZE) / width); width = MAX_SIZE; }
+            else if (height > MAX_SIZE) { width = Math.round((width * MAX_SIZE) / height); height = MAX_SIZE; }
+            const canvas = document.createElement('canvas');
+            canvas.width = width; canvas.height = height;
+            canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+            setEditAvatar(canvas.toDataURL('image/jpeg', 0.72));
+          };
+          img.src = event.target.result;
         };
         reader.readAsDataURL(file);
-        };
-        
-        const copyReceiverNumber = () => {
+      };
+
+      const copyReceiverNumber = () => {
         const num = RECEIVER_NUMBERS[paymentMethod] || '';
-        if (navigator.clipboard && num) {
-        navigator.clipboard.writeText(num).catch(() => {});
-        }
+        navigator.clipboard?.writeText(num).catch(() => {});
         showToast(t(`কপি হয়েছে: ${num}`, `Copied: ${num}`));
-        };
-        
-        const formatTime = (sec) => {
-        const m = Math.floor(sec / 60);
-        const s = sec % 60;
-        return `${m}:${s < 10 ? '0' : ''}${s}`;
-        };
-        
-        const formatTxDateTime = (ms) => {
-        if (!ms) return '';
-        try {
-        return new Date(ms).toLocaleString(language === 'bn' ? 'bn-BD' : 'en-GB', {
-        day: '2-digit', month: 'short', year: 'numeric',
-        hour: '2-digit', minute: '2-digit'
-        });
-        } catch {
-        return new Date(ms).toLocaleString();
-        }
-        };
-        
-        const activeBalance = accountMode === 'demo' ? demoPoints : (userData?.points ?? 0);
-        const headerAvatar = userData?.avatar || editAvatar || makePresetAvatar(AVATAR_PRESETS[0]);
-        
-        return (
+      };
+
+      const formatTime = (sec) => `${Math.floor(sec / 60)}:${sec % 60 < 10 ? '0' : ''}${sec % 60}`;
+      const formatTxDateTime = (ms) => ms ? new Date(ms).toLocaleString() : '';
+
+      const activeBalance = accountMode === 'demo' ? demoPoints : (userData?.points ?? 0);
+      const headerAvatar = userData?.avatar || editAvatar || makePresetAvatar(AVATAR_PRESETS[0]);
+
+      return (
         <div className="min-h-screen bg-[#070B14] text-slate-100">
-        {toast && (
-        <div className={`fixed top-5 right-5 z-50 px-5 py-3.5 rounded-2xl shadow-2xl border backdrop-blur-md text-sm font-bold ${
-        toast.type === 'error'
-        ? 'bg-rose-950/95 border-rose-500/40 text-rose-200'
-        : 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
-        }`}>
-        {toast.msg}
-        </div>
-        )}
-        
-        {showAdminPinModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-        <div className="bg-slate-900 border border-emerald-500/30 rounded-3xl p-7 max-w-sm w-full shadow-2xl">
-        <h3 className="text-xl font-black text-white">{t('অ্যাডমিন কনসোল অ্যাক্সেস', 'Admin Console Access')}</h3>
-        <p className="text-xs text-slate-400 mt-1 mb-5">{t('সিকিউর অ্যাডমিন পাসওয়ার্ড দিন', 'Enter secure admin password')}</p>
-        <form onSubmit={handleAdminPinSubmit} className="space-y-4">
-        <input
-        type="password"
-        value={adminPinInput}
-        onChange={(e) => setAdminPinInput(e.target.value)}
-        placeholder="••••"
-        autoFocus
-        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-center text-xl tracking-[0.5em] font-black text-emerald-400 focus:outline-none focus:border-emerald-500"
-        />
-        <div className="flex gap-2">
-        <button
-        type="button"
-        onClick={() => { setShowAdminPinModal(false); setAdminPinInput(''); }}
-        className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-sm"
-        >
-        {t('বাতিল', 'Cancel')}
-        </button>
-        <button
-        type="submit"
-        className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm"
-        >
-        {t('প্রবেশ করুন', 'Enter')}
-        </button>
-        </div>
-        </form>
-        </div>
-        </div>
-        )}
-        
-        <header className="sticky top-0 z-40 bg-slate-950/90 backdrop-blur-xl border-b border-slate-800/80">
-        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
-        <div onClick={() => setActiveTab('lobby')} className="flex items-center gap-3 cursor-pointer select-none shrink-0">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#739552] to-emerald-600 flex items-center justify-center shadow-lg">
-        <ChessPieceSVG piece="wK" className="w-7 h-7" />
-        </div>
-        <div>
-        <h1 onClick={handleLogoSecretClick} className="text-xl font-black tracking-wider text-white">REWINE</h1>
-        <p className="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold">{t('রিওয়াইন দাবা এরিনা', 'Rewine Chess Arena')}</p>
-        </div>
-        </div>
-        
-        <nav className="hidden md:flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
-        {[
-        { id: 'lobby', label: t('হোম ও বোর্ড', 'Home & Board') },
-        { id: 'wallet', label: t('ওয়ালেট', 'Wallet') },
-        { id: 'history', label: t('গেম হিস্টরি', 'History') },
-        { id: 'profile', label: t('প্রোফাইল', 'Profile') },
-        ...(isAdminUnlocked ? [{ id: 'admin', label: t('এডমিন প্যানেল', 'Admin Panel') }] : [])
-        ].map((item) => (
-        <button
-        key={item.id}
-        onClick={() => setActiveTab(item.id)}
-        className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${
-        activeTab === item.id ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
-        }`}
-        >
-        {item.label}
-        </button>
-        ))}
-        </nav>
-        
-        <div className="flex items-center gap-2">
-        <button
-        type="button"
-        onClick={toggleLanguage}
-        className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black border border-indigo-400/30"
-        aria-label="Switch language"
-        >
-        {language === 'bn' ? 'English' : 'বাংলা'}
-        </button>
-        <div className="hidden sm:flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1">
-        <button
-        onClick={() => setAccountMode('real')}
-        className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-        accountMode === 'real' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
-        }`}
-        >
-        {t('অরিজিনাল', 'Real')}
-        </button>
-        <button
-        onClick={() => setAccountMode('demo')}
-        className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-        accountMode === 'demo' ? 'bg-amber-400 text-slate-950' : 'text-slate-400'
-        }`}
-        >
-        {t('ডেমো (৫০)', 'Demo (50)')}
-        </button>
-        </div>
-        
-        <div
-        onClick={() => setActiveTab('wallet')}
-        className={`cursor-pointer px-3 py-1.5 rounded-xl border text-xs font-black ${
-        accountMode === 'demo'
-        ? 'bg-amber-500/10 border-amber-500/40 text-amber-300'
-        : 'bg-slate-900 border-emerald-500/30 text-emerald-300'
-        }`}
-        >
-        <span className="inline-flex items-center gap-2">
-        <span className="w-6 h-6 rounded-full bg-gradient-to-br from-slate-100 via-slate-300 to-slate-500 border border-white/70 shadow-[0_0_12px_rgba(203,213,225,.35)] flex items-center justify-center text-slate-900 text-xs font-black">S</span>
-        <span className="text-slate-100 font-black tabular-nums">{activeBalance}</span>
-        <span className="text-slate-300">{accountMode === 'demo' ? 'DEMO' : 'PTS'}</span>
-        </span>
-        </div>
-        
-        <button
-        onClick={() => setActiveTab('profile')}
-        title={t('প্রোফাইল ও ডাটাবেজ কানেকশন', 'Profile & Database Connection')}
-        className="relative flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 transition-all shrink-0"
-        >
-        <div className="relative">
-        <img
-        src={headerAvatar}
-        alt="Profile"
-        className="w-7 h-7 rounded-lg object-cover bg-slate-800"
-        />
-        <span
-        className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-slate-900 ${
-        dbStatus === 'connected'
-        ? 'bg-emerald-400'
-        : dbStatus === 'connecting'
-        ? 'bg-amber-400 animate-pulse'
-        : 'bg-sky-400'
-        }`}
-        />
-        </div>
-        <span className="hidden lg:inline text-xs font-bold text-slate-200 max-w-[90px] truncate">
-        {userData?.username || t('প্রোফাইল', 'Profile')}
-        </span>
-        </button>
-        </div>
-        </div>
-        
-        <div className="md:hidden flex items-center justify-around border-t border-slate-800/80 bg-slate-950 py-2 px-1">
-        {[
-        { id: 'lobby', label: t('হোম', 'Home') },
-        { id: 'wallet', label: t('ওয়ালেট', 'Wallet') },
-        { id: 'history', label: t('হিস্টরি', 'History') },
-        { id: 'profile', label: t('প্রোফাইল', 'Profile') },
-        ...(isAdminUnlocked ? [{ id: 'admin', label: t('এডমিন', 'Admin') }] : [])
-        ].map((item) => (
-        <button
-        key={item.id}
-        onClick={() => setActiveTab(item.id)}
-        className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-        activeTab === item.id ? 'text-emerald-400 bg-emerald-500/10' : 'text-slate-500'
-        }`}
-        >
-        {item.label}
-        </button>
-                      ))}
-                    </div>
-                  </header>
-        
-                  <main className="max-w-7xl mx-auto px-4 py-6">
-                    {activeTab === 'lobby' && (
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        <div className="lg:col-span-7 bg-gradient-to-br from-slate-900 via-[#0d1812] to-slate-950 border border-[#739552]/40 rounded-3xl p-5 sm:p-6 shadow-2xl">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <div>
-              <span className="inline-block px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold mb-1">
-                ● {t('লাইভ ইন্টারেক্টিভ দাবা বোর্ড', 'Live Interactive Chess Board')}
-              </span>
-              <h2 className="text-xl sm:text-2xl font-black text-white">{t('হোম পেজেই খেলুন বা পয়েন্ট দিয়ে খেলুন', 'Play right on the home page with points')}</h2>
-            </div>
-            <button
-              onClick={resetHomeBoard}
-              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 border border-slate-700"
-            >
-              ↺ {t('বোর্ড রিসেট', 'Reset Board')}
-            </button>
-          </div>
-        
-          <div className="mb-3 px-4 py-2 rounded-xl bg-slate-950/90 border border-[#739552]/30 flex items-center justify-between text-xs">
-            <span className="font-bold text-emerald-300">{getHomeStatusText(homeStatusKey)}</span>
-            <span className="text-slate-400">{t('১ পয়েন্ট = ১ BDT', '1 Point = 1 BDT')}</span>
-          </div>
-        
-          <div className="aspect-square w-full max-w-[490px] mx-auto rounded-2xl overflow-hidden border-4 border-[#4b6334] shadow-[0_0_50px_rgba(115,149,82,0.25)] grid grid-cols-8 grid-rows-8">
-            {homeBoard.map((row, r) =>
-              row.map((piece, c) => {
-                const isLight = (r + c) % 2 === 0;
-                const isSelected = homeSelected && homeSelected[0] === r && homeSelected[1] === c;
-                const isValidTarget = homeValidMoves.some(([vr, vc]) => vr === r && vc === c);
-        
-                return (
-                  <div
-                    key={`${r}-${c}`}
-                    onClick={() => handleHomeSquareClick(r, c)}
-                    className={`relative flex items-center justify-center cursor-pointer select-none ${
-                      isLight ? 'bg-[#ebecd0]' : 'bg-[#739552]'
-                    } ${isSelected ? '!bg-yellow-300/90 ring-inset ring-4 ring-amber-500' : ''}`}
-                  >
-                    {c === 0 && (
-                      <span className={`absolute top-0.5 left-1 text-[10px] font-black ${isLight ? 'text-[#739552]' : 'text-[#ebecd0]'}`}>
-                        {8 - r}
-                      </span>
-                    )}
-                    {r === 7 && (
-                      <span className={`absolute bottom-0.5 right-1 text-[10px] font-black ${isLight ? 'text-[#739552]' : 'text-[#ebecd0]'}`}>
-                        {String.fromCharCode(97 + c)}
-                      </span>
-                    )}
-                    {isValidTarget && (
-                      <div className={`absolute z-10 rounded-full ${
-                        piece ? 'w-full h-full border-4 border-rose-500/80 bg-rose-500/20' : 'w-3.5 h-3.5 bg-slate-900/35'
-                      }`} />
-                    )}
-                    <ChessPieceSVG piece={piece} className="w-[88%] h-[88%] z-20" />
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-        
-        <div className="lg:col-span-5 space-y-6">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{t('অ্যাকাউন্ট মোড', 'Account Mode')}</span>
-              <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[11px] font-bold">
-                ● {onlineCount} {t('অনলাইন', 'Online')}
-              </span>
-            </div>
-        
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                onClick={() => setAccountMode('real')}
-                className={`p-3.5 rounded-2xl border text-left ${
-                  accountMode === 'real' ? 'bg-emerald-500/15 border-emerald-500' : 'bg-slate-950 border-slate-800'
-                }`}
-              >
-                <span className="text-xs font-black text-emerald-400 block">{t('অরিজিনাল অ্যাকাউন্ট', 'Real Account')}</span>
-                <p className="text-xl font-black text-white mt-0.5">{userData?.points ?? 0} PTS</p>
-                <p className="text-[11px] text-slate-400">{t('ডিফল্ট ০ PTS • উইথড্রযোগ্য', 'Default 0 PTS • Withdrawable')}</p>
-              </button>
-        
-              <button
-                onClick={() => setAccountMode('demo')}
-                className={`p-3.5 rounded-2xl border text-left ${
-                  accountMode === 'demo' ? 'bg-amber-500/15 border-amber-400' : 'bg-slate-950 border-slate-800'
-                }`}
-              >
-                <span className="text-xs font-black text-amber-400 block">{t('ডেমো অ্যাকাউন্ট', 'Demo Account')}</span>
-                <p className="text-xl font-black text-white mt-0.5">{demoPoints} PTS</p>
-                <p className="text-[11px] text-amber-300/80">{t('ফ্রি ৫০ PTS • উইথড্র হবে না', 'Free 50 PTS • Non-withdrawable')}</p>
-              </button>
-            </div>
-        
-            {accountMode === 'demo' && (
-              <div className="mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2">
-                <p className="text-[11px] text-amber-200">
-                  {t('ডেমো অ্যাকাউন্টের ৫০ পয়েন্ট শুধু প্র্যাকটিসের জন্য, এটি মূল ওয়ালেটে যোগ বা উইথড্র হবে না।', 'The 50 demo points are for practice only and cannot be withdrawn.')}
-                </p>
-                <button
-                  onClick={() => { setDemoPoints(50); showToast(t('ডেমো ব্যালেন্স ৫০ পয়েন্টে রিসেট হয়েছে!', 'Demo balance reset to 50 points!')); }}
-                  className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-black text-[11px]"
-                >
-                  {t('৫০ রিসেট', 'Reset 50')}
-                </button>
-              </div>
-            )}
-          </div>
-        
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-bold text-white">⚔️ {t('ম্যাচ শুরু করুন', 'Start Match')}</h3>
-              <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${
-                accountMode === 'demo' ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'
-              }`}>
-                {accountMode === 'demo' ? t('ডেমো মোড', 'Demo Mode') : t('রিয়েল পয়েন্ট মোড', 'Real Points Mode')}
-              </span>
-            </div>
-        
-            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 mb-5">
-              <div className="flex items-center justify-between mb-3">
-                <button
-                  onClick={() => setWager(prev => Math.max(1, prev - 5))}
-                  disabled={isSearching}
-                  className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700 text-xl font-black text-white"
-                >
-                  -
-                </button>
-                <div className="text-center">
-                  <input
-                    type="number" inputMode="numeric" min="1" step="1"
-                    value={wager || ''}
-                    disabled={isSearching}
-                    onChange={(e) => setWager(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
-                    placeholder="0"
-                    aria-label={t('আপনার পছন্দের পয়েন্ট', 'Your stake')}
-                    className="w-32 mx-auto block bg-slate-900 border border-emerald-500/40 rounded-xl text-center text-3xl font-black text-emerald-400 py-1"
-                  />
-                  <span className="text-xs font-bold text-slate-500 block">{t(`পয়েন্ট (= ${wager} BDT)`, `Points (= ${wager} BDT)`)}</span>
-                </div>
-                <button
-                  onClick={() => setWager(prev => Math.min(Math.max(1, activeBalance), prev + 5))}
-                  disabled={isSearching}
-                  className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700 text-xl font-black text-white"
-                >
-                  +
-                </button>
-              </div>
-        
-              <div className="grid grid-cols-4 gap-2">
-                {[1, 5, 10, 25].map((preset) => (
-                  <button
-                    key={preset}
-                    onClick={() => setWager(preset)}
-                    disabled={isSearching}
-                    className={`py-1.5 rounded-lg text-xs font-bold ${
-                      wager === preset ? 'bg-emerald-500 text-slate-950' : 'bg-slate-900 text-slate-400 border border-slate-800'
-                    }`}
-                  >
-                    {preset} PTS
-                  </button>
-                ))}
-              </div>
-            </div>
-        
-            {!isSearching ? (
-              <div className="space-y-3">
-                <button
-                  onClick={startMatchmaking}
-                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#739552] to-emerald-500 text-slate-950 font-black text-base shadow-lg"
-                >
-                  {accountMode === 'demo' ? t('ডেমো ম্যাচ শুরু করুন', 'Start Demo Match') : t('অটো ম্যাচ খুঁজুন (Online)', 'Find Match (Online)')}
-                </button>
-                <button
-                  onClick={() => startInstantBotMatch(accountMode === 'demo')}
-                  className="w-full py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm border border-slate-700"
-                >
-                  {t('তাৎক্ষণিক খেলুন (AI গ্র্যান্ডমাস্টার)', 'Play Instantly (AI Grandmaster)')}
-                </button>
-              </div>
-            ) : (
-              <div className="bg-emerald-950/40 border border-emerald-500/30 rounded-2xl p-4 text-center space-y-3">
-                <p className="text-emerald-400 font-bold text-sm">{t(`প্রতিপক্ষ খোঁজা হচ্ছে... (${searchTimer}s)`, `Searching for opponent... (${searchTimer}s)`)}</p>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => startInstantBotMatch(false)}
-                    className="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs"
-                  >
-                    {t('এখনই AI এর সাথে খেলুন', 'Play AI Now')}
-                  </button>
-                  <button
-                    onClick={cancelMatchmaking}
-                    className="px-4 py-2 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold text-xs"
-                  >
-                    {t('বাতিল', 'Cancel')}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        
-          <div className="grid grid-cols-3 gap-3">
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center">
-              <p className="text-[11px] text-slate-400">{t('মোট জয়', 'Total Wins')}</p>
-              <p className="text-xl font-black text-emerald-400 mt-0.5">{userData?.wins ?? 0}</p>
-            </div>
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center">
-              <p className="text-[11px] text-slate-400">{t('মোট পরাজয়', 'Total Losses')}</p>
-              <p className="text-xl font-black text-rose-400 mt-0.5">{userData?.losses ?? 0}</p>
-            </div>
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center">
-              <p className="text-[11px] text-slate-400">{t('উইথড্র ফি', 'Withdraw Fee')}</p>
-              <p className="text-xl font-black text-amber-400 mt-0.5">{t('১৮%', '18%')}</p>
-            </div>
-          </div>
-        </div>
-                      </div>
-                    )}
-        
-                    {activeTab === 'game' && (
-                      <div className="max-w-4xl mx-auto">
-        {!currentMatch ? (
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-12 text-center space-y-4">
-            <h3 className="text-xl font-bold text-white">{t('বর্তমানে কোনো ম্যাচ চলছে না', 'No active match right now')}</h3>
-            <button
-              onClick={() => setActiveTab('lobby')}
-              className="px-6 py-3 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm"
-            >
-              {t('হোম বোর্ডে ফিরে যান', 'Back to Home Board')}
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-8 flex flex-col items-center">
-              <div className="w-full max-w-[520px] flex items-center justify-between bg-slate-900 border border-slate-800 px-4 py-3 rounded-2xl mb-3">
-                <div className="flex items-center gap-3">
-                  <img src={currentMatch.black.avatar} alt="Opponent" className="w-10 h-10 rounded-xl bg-slate-800" />
-                  <div>
-                    <p className="font-bold text-sm text-white">{currentMatch.black.username}</p>
-                    <p className="text-xs text-slate-400">{t('পয়েন্ট:', 'Points:')} {currentMatch.wager} {currentMatch.isDemo ? 'DEMO PTS' : 'PTS'}</p>
-                  </div>
-                </div>
-                <div className={`px-3 py-1.5 rounded-xl font-mono font-black text-base ${
-                  currentMatch.turn === 'b' ? 'bg-amber-400 text-slate-950' : 'bg-slate-950 text-slate-400'
-                }`}>
-                  {formatTime(blackTime)}
-                </div>
-              </div>
-        
-              <div className="aspect-square w-full max-w-[520px] rounded-2xl overflow-hidden border-4 border-[#4b6334] shadow-[0_0_50px_rgba(115,149,82,0.25)] grid grid-cols-8 grid-rows-8">
-                {currentMatch.board.map((row, r) =>
-                  row.map((piece, c) => {
-                    const isLight = (r + c) % 2 === 0;
-                    const isSelected = selectedSquare && selectedSquare[0] === r && selectedSquare[1] === c;
-                    const isValidTarget = validMoves.some(([vr, vc]) => vr === r && vc === c);
-        
-                    return (
-                      <div
-                        key={`${r}-${c}`}
-                        onClick={() => handleSquareClick(r, c)}
-                        className={`relative flex items-center justify-center cursor-pointer select-none ${
-                          isLight ? 'bg-[#ebecd0]' : 'bg-[#739552]'
-                        } ${isSelected ? '!bg-yellow-300/90 ring-inset ring-4 ring-amber-500' : ''}`}
-                      >
-                        {isValidTarget && (
-                          <div className={`absolute z-10 rounded-full ${
-                            piece ? 'w-full h-full border-4 border-rose-500/80 bg-rose-500/20' : 'w-4 h-4 bg-slate-900/35'
-                          }`} />
-                        )}
-                        <ChessPieceSVG piece={piece} className="w-[90%] h-[90%] z-20" />
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-        
-              <div className="w-full max-w-[520px] flex items-center justify-between bg-slate-900 border border-emerald-500/30 px-4 py-3 rounded-2xl mt-3">
-                <div className="flex items-center gap-3">
-                  <img src={currentMatch.white.avatar} alt="You" className="w-10 h-10 rounded-xl bg-slate-800" />
-                  <div>
-                    <p className="font-bold text-sm text-white">{currentMatch.white.username}</p>
-                    <p className="text-xs text-emerald-400">{currentMatch.turn === 'w' ? t('আপনার চাল দিন...', 'Your turn...') : t('প্রতিপক্ষের চালের অপেক্ষা...', 'Waiting for opponent...')}</p>
-                  </div>
-                </div>
-                <div className={`px-3 py-1.5 rounded-xl font-mono font-black text-base ${
-                  currentMatch.turn === 'w' ? 'bg-emerald-400 text-slate-950' : 'bg-slate-950 text-slate-400'
-                }`}>
-                  {formatTime(whiteTime)}
-                </div>
-              </div>
-            </div>
-        
-            <div className="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-5">
-              <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4 text-center">
-                <p className="text-xs uppercase font-bold text-slate-300">{t('মোট প্রাইজ পুল', 'Total Prize Pool')}</p>
-                <p className="text-3xl font-black text-emerald-400 mt-1">{currentMatch.wager * 2} PTS</p>
-              </div>
-              {currentMatch.status === 'active' ? (
-                <button
-                  onClick={handleResign}
-                  className="w-full py-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-bold text-sm"
-                >
-                  {t('হার মানুন (Resign)', 'Resign')}
-                </button>
-              ) : (
-                <button
-                  onClick={() => setActiveTab('lobby')}
-                  className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm"
-                >
-                  {t('হোম বোর্ডে ফিরুন', 'Return to Lobby')}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-        
-        {gameResultModal && (
-          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-slate-900 border border-slate-700 rounded-3xl p-8 max-w-md w-full text-center space-y-5 shadow-2xl">
-              <h3 className="text-2xl font-black text-white">
-                {gameResultModal.isDraw
-                  ? t('ম্যাচ ড্র হয়েছে!', 'Match Drawn!')
-                  : gameResultModal.didIWin
-                  ? t('অভিনন্দন! আপনি জিতেছেন', 'Congratulations! You Won')
-                  : t('আপনি হেরে গেছেন', 'You Lost')}
-              </h3>
-              <p className="text-sm text-slate-400">{gameResultModal.reason}</p>
-              {!gameResultModal.isDraw && (
-                <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800">
-                  <p className="text-2xl font-black text-emerald-400">
-                    <span className="inline-flex items-center justify-center gap-2"><span className="w-7 h-7 rounded-full bg-gradient-to-br from-slate-100 via-slate-300 to-slate-500 inline-flex items-center justify-center text-slate-900 text-xs font-black">S</span>{gameResultModal.didIWin ? `+${gameResultModal.amount}` : `-${gameResultModal.amount}`} PTS</span>
-                  </p>
-                </div>
-              )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  onClick={() => { setGameResultModal(null); setCurrentMatch(null); setActiveTab('lobby'); }}
-                  className="py-3.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-sm"
-                >
-                  {t('নতুন খেলা শুরু করুন', 'Start a New Game')}
-                </button>
-                <button
-                  onClick={requestRematch}
-                  className="py-3.5 rounded-xl bg-gradient-to-r from-slate-200 to-slate-400 text-slate-950 font-black text-sm shadow-lg"
-                >
-                  {t('ওনার সাথে পুনরায় খেলুন', 'Play Again With Opponent')}
-                </button>
-              </div>
-              <button
-                onClick={() => { setGameResultModal(null); setCurrentMatch(null); setActiveTab('lobby'); }}
-                className="w-full py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs"
-              >
-                {t('পরে / হোমে ফিরে যান', 'Later / Back to Lobby')}
-              </button>
-            </div>
-          </div>
-        )}
-                      </div>
-                    )}
-        
-                    {rematchPrompt && currentMatch && (
-                      <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-        <div className="w-full max-w-sm rounded-3xl border border-slate-400/40 bg-slate-900 p-7 text-center shadow-2xl space-y-4">
-          <div className="mx-auto w-16 h-16 rounded-full bg-gradient-to-br from-slate-100 via-slate-300 to-slate-500 flex items-center justify-center text-3xl text-slate-900 shadow-[0_0_25px_rgba(203,213,225,.3)]">♞</div>
-          <h3 className="text-xl font-black text-white">{t('পুনরায় খেলার অনুরোধ!', 'Rematch Request!')}</h3>
-          <p className="text-sm text-slate-300">{rematchPrompt.fromName || t('আপনার প্রতিপক্ষ', 'Your opponent')} {t('আপনার সাথে আবার খেলতে চায়।', 'wants to play another game with you.')}</p>
-          <div className="grid grid-cols-2 gap-3">
-            <button onClick={() => respondRematch(true)} className="py-3 rounded-xl bg-emerald-500 text-slate-950 font-black">{t('গ্রহণ করুন', 'Accept')}</button>
-            <button onClick={() => respondRematch(false)} className="py-3 rounded-xl bg-rose-600 text-white font-black">{t('ডিক্লাইন', 'Decline')}</button>
-          </div>
-        </div>
-                      </div>
-                    )}
-        
-                    {activeTab === 'wallet' && (
-                      <div className="max-w-4xl mx-auto space-y-6">
-        <div className="bg-gradient-to-r from-emerald-900/40 via-slate-900 to-slate-900 border border-emerald-500/30 rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">{t('অরিজিনাল ওয়ালেট ব্যালেন্স', 'Real Wallet Balance')}</p>
-              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-black">
-                {t('1 পয়েন্ট = ১ BDT', '1 Point = 1 BDT')}
-              </span>
-            </div>
-            <h2 className="text-4xl font-black text-white mt-1">
-              <span className="inline-flex items-center gap-2 align-middle"><span className="w-8 h-8 rounded-full bg-gradient-to-br from-slate-100 via-slate-300 to-slate-500 border border-white/70 shadow-[0_0_14px_rgba(203,213,225,.3)] inline-flex items-center justify-center text-slate-900 text-sm font-black">S</span><span>{userData?.points ?? 0}</span><span className="text-lg text-slate-300">PTS</span></span>
-              <span className="text-base font-bold text-slate-400 ml-2">(= {userData?.points ?? 0} BDT)</span>
-            </h2>
-            <p className="text-xs text-slate-400 mt-1.5">
-              {t('উইথড্র করলে মোট পয়েন্ট থেকে ১৮% সার্ভিস কস্ট মাইনাস হবে। ডেমো অ্যাকাউন্টের ৫০ পয়েন্ট উইথড্রযোগ্য নয়।', 'An 18% service fee applies to withdrawals. Demo points cannot be withdrawn.')}
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <button
-              onClick={() => setTxType('add')}
-              className={`px-4 py-2.5 rounded-xl font-bold text-sm ${
-                txType === 'add' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
-              }`}
-            >
-              {t('পয়েন্ট অ্যাড', 'Add Points')}
-            </button>
-            <button
-              onClick={() => setTxType('withdraw')}
-              className={`px-4 py-2.5 rounded-xl font-bold text-sm ${
-                txType === 'withdraw' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300'
-              }`}
-            >
-              {t('উইথড্র', 'Withdraw')}
-            </button>
-          </div>
-        </div>
-        
-        {txType === 'add' && (
-          <div className="bg-slate-900/90 border border-emerald-500/30 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-bold text-emerald-400">{paymentMethod} {t('রিসিভার নম্বর / অ্যাড্রেস', 'Receiver Number / Address')}</p>
-              <p className="text-base font-black text-white mt-0.5">{RECEIVER_NUMBERS[paymentMethod]}</p>
-            </div>
-            <button
-              type="button"
-              onClick={copyReceiverNumber}
-              className="px-4 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold shrink-0"
-            >
-              {t('নম্বর কপি করুন', 'Copy Number')}
-            </button>
-          </div>
-        )}
-        
-        <form onSubmit={handleWalletSubmit} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-lg font-bold text-white">
-              {txType === 'add' ? t('নতুন পয়েন্ট অ্যাড রিকোয়েস্ট', 'New Add Points Request') : t('পয়েন্ট উইথড্র রিকোয়েস্ট (১৮% সার্ভিস কস্ট)', 'Withdraw Request (18% Service Fee)')}
-            </h3>
-            <span className="text-xs font-bold text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-lg">
-              {t('1 পয়েন্ট = ১ BDT', '1 Point = 1 BDT')}
-            </span>
-          </div>
-        
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-400 mb-1.5">{t('পয়েন্টের পরিমাণ (1 পয়েন্ট = ১ BDT)', 'Amount in Points (1 Point = 1 BDT)')}</label>
-              <input
-                type="number"
-                min="1"
-                value={txAmount}
-                onChange={(e) => setTxAmount(Number(e.target.value))}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold"
-                required
-              />
-              {txType === 'add' ? (
-                <p className="text-[11px] text-emerald-400 mt-1 font-semibold">{t('সর্বমোট পেমেন্ট:', 'Total Payment:')} {txAmount || 0} BDT</p>
-              ) : (
-                <div className="mt-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1 text-xs">
-                  <div className="flex justify-between text-slate-300">
-                    <span>{t('উইথড্র পয়েন্ট:', 'Withdraw Points:')}</span>
-                    <span className="font-bold">{txAmount || 0} PTS</span>
-                  </div>
-                  <div className="flex justify-between text-rose-400">
-                    <span>{t('সার্ভিস কস্ট (১৮%):', 'Service Fee (18%):')}</span>
-                    <span className="font-bold">-{calculatedServiceFee} PTS</span>
-                  </div>
-                  <div className="flex justify-between text-emerald-400 font-black pt-1 border-t border-amber-500/20">
-                    <span>{t('আপনি পাবেন (নেট BDT):', 'You Receive (Net BDT):')}</span>
-                    <span>{calculatedNetBdt} BDT</span>
-                  </div>
-                </div>
-              )}
-            </div>
-        
-            <div>
-              <label className="block text-xs font-bold text-slate-400 mb-1.5">{t('পেমেন্ট মাধ্যম', 'Payment Method')}</label>
-              <select
-                value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold"
-              >
-                <option value="bKash">bKash (বিকাশ)</option>
-                <option value="Nagad">Nagad (নগদ)</option>
-                <option value="Rocket">Rocket (রকেট)</option>
-                <option value="Binance / RedotPay">Binance / RedotPay</option>
-              </select>
-            </div>
-        
-            <div>
-              <label className="block text-xs font-bold text-slate-400 mb-1.5">
-                {txType === 'add' ? t('যে নম্বর থেকে টাকা পাঠিয়েছেন', 'Sender Number') : t('আপনার পার্সোনাল নম্বর', 'Your Personal Number')}
-              </label>
-              <input
-                type="text"
-                placeholder="01XXXXXXXXX"
-                value={accountNumber}
-                onChange={(e) => setAccountNumber(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white"
-                required
-              />
-            </div>
-        
-            {txType === 'add' && (
-              <div>
-                <label className="block text-xs font-bold text-slate-400 mb-1.5">{t('ট্রানজেকশন আইডি (TrxID)', 'Transaction ID (TrxID)')}</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 9H7G6F5D"
-                  value={trxId}
-                  onChange={(e) => setTrxId(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white"
-                  required
-                />
-              </div>
-            )}
-          </div>
-        
-          <button type="submit" className="px-6 py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm">
-            {txType === 'add'
-              ? t(`অ্যাড পয়েন্ট রিকোয়েস্ট পাঠান (${txAmount} PTS)`, `Submit Add Points Request (${txAmount} PTS)`)
-              : t(`উইথড্র রিকোয়েস্ট পাঠান (পাবেন ${calculatedNetBdt} BDT)`, `Submit Withdraw Request (Receive ${calculatedNetBdt} BDT)`)}
-          </button>
-        </form>
-        
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
-          <h3 className="text-lg font-bold text-white mb-4">{t('আপনার ওয়ালেট রিকোয়েস্ট স্ট্যাটাস', 'Your Wallet Request Status')}</h3>
-          {userTransactions.length === 0 ? (
-            <p className="text-sm text-slate-500 text-center py-6">{t('এখনও কোনো রিকোয়েস্ট তৈরি করা হয়নি।', 'No requests created yet.')}</p>
-          ) : (
-            <div className="space-y-3">
-              {userTransactions.map((tx) => (
-                <div key={tx.docId || tx.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950 border border-slate-800 p-4 rounded-2xl">
-                  <div>
-                    <p className="font-bold text-sm text-white">
-                      {tx.type === 'add'
-                        ? t(`পয়েন্ট অ্যাড (+${tx.amount} PTS)`, `Add Points (+${tx.amount} PTS)`)
-                        : t(`উইথড্র (${tx.amount} PTS → নেট ${tx.netBdtAmount ?? tx.amount} BDT)`, `Withdraw (${tx.amount} PTS → Net ${tx.netBdtAmount ?? tx.amount} BDT)`)}
-                    </p>
-                    <p className="text-xs text-slate-400">
-                      {tx.method} • {tx.accountNumber} {tx.trxId && tx.trxId !== 'N/A' ? `• Trx: ${tx.trxId}` : ''}
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      🕒 {formatTxDateTime(tx.createdAtMs)}
-                    </p>
-                  </div>
-                  <span className={`px-3 py-1 rounded-full text-xs font-bold w-fit ${
-                    tx.status === 'pending'
-                      ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                      : tx.status === 'approved'
-                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                      : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
-                  }`}>
-                    {tx.status === 'pending' ? t('পেন্ডিং (Pending)', 'Pending') : tx.status === 'approved' ? t('অ্যাপ্রুভড (Approved)', 'Approved') : t('বাতিল (Rejected)', 'Rejected')}
-                  </span>
-                </div>
-              ))}
+          {toast && (
+            <div className={`fixed top-5 right-5 z-50 px-5 py-3.5 rounded-2xl shadow-2xl border backdrop-blur-md text-sm font-bold ${
+              toast.type === 'error' ? 'bg-rose-950/95 border-rose-500/40 text-rose-200' : 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
+            }`}>
+              {toast.msg}
             </div>
           )}
-        </div>
-                      </div>
-                    )}
-        
-                    {activeTab === 'history' && (
-                      <div className="max-w-4xl mx-auto bg-slate-900 border border-slate-800 rounded-3xl p-6">
-        <h2 className="text-xl font-black text-white mb-4">{t('গেম হিস্টরি (Win / Loss)', 'Game History (Win / Loss)')}</h2>
-        {matchHistory.length === 0 ? (
-          <p className="text-sm text-slate-500 text-center py-10">{t('এখনও কোনো অরিজিনাল ম্যাচ খেলা হয়নি।', 'No real matches played yet.')}</p>
-        ) : (
-          <div className="space-y-3">
-            {matchHistory.map((m) => {
-              const activeUid = user?.uid || userData?.uid;
-              const isWin = m.winnerUid === activeUid;
-              const isDraw = m.winnerUid === 'draw';
-              return (
-                <div key={m.docId || m.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 p-4 rounded-2xl">
-                  <div>
-                    <p className="font-bold text-sm text-white">{m.whiteName} vs {m.blackName}</p>
-                    <p className="text-xs text-slate-400">{m.reason}</p>
-                  </div>
-                  <span className={`px-3 py-1 rounded-lg text-xs font-black ${
-                    isDraw ? 'bg-slate-800 text-slate-300' : isWin ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
-                  }`}>
-                    {isDraw ? 'DRAW' : isWin ? `WON +${m.wager} PTS` : `LOST -${m.wager} PTS`}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-                      </div>
-                    )}
-        
-                    {activeTab === 'profile' && (
-                      <div className="max-w-xl mx-auto space-y-6">
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className={`w-2.5 h-2.5 rounded-full ${
-                dbStatus === 'connected' ? 'bg-emerald-400' : dbStatus === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-sky-400'
-              }`} />
-              <h3 className="text-sm font-black text-white">
-                {dbStatus === 'connected'
-                  ? t('Firestore ডাটাবেজ কানেক্টেড', 'Firestore Database Connected')
-                  : dbStatus === 'connecting'
-                  ? t('ডাটাবেজে কানেক্ট হচ্ছে...', 'Connecting to database...')
-                  : t('লগআউট অবস্থায় আছেন / লোকাল সিঙ্ক', 'Signed out / Local sync')}
-              </h3>
-            </div>
-            <p className="text-xs text-slate-400 mt-1 font-mono break-all">
-              UID: {userData?.uid || user?.uid || 'Signed out'}
-            </p>
-          </div>
-          <div className="flex gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleManualDbConnect}
-              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs"
-            >
-              {t('সিঙ্ক', 'Sync')}
-            </button>
-            {user && (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 font-black text-xs"
-              >
-                {t('লগআউট', 'Logout')}
-              </button>
-            )}
-          </div>
-        </div>
-        
-        <div className="flex bg-slate-900 border border-slate-800 rounded-2xl p-1 gap-1">
-          <button
-            type="button"
-            onClick={() => setAuthView('register')}
-            className={`flex-1 py-2.5 rounded-xl text-xs font-black ${
-              authView === 'register' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            {t('অ্যাকাউন্ট / প্রোফাইল সেভ', 'Account / Save Profile')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setAuthView('login')}
-            className={`flex-1 py-2.5 rounded-xl text-xs font-black ${
-              authView === 'login' ? 'bg-indigo-500 text-white' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            {t('লগইন (Auto Restore)', 'Login (Auto Restore)')}
-          </button>
-        </div>
-        
-        {authView === 'login' ? (
-          <form onSubmit={handleEmailLogin} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-5">
-            <div>
-              <h2 className="text-xl font-black text-white">{t('ইমেইল দিয়ে লগইন করুন', 'Login with Email')}</h2>
-              <p className="text-xs text-slate-400 mt-1">{t('লগইন করলে আপনার Username, Email, Country, পয়েন্ট ও গেম হিস্টরি অটোমেটিক লোড হবে।', 'Logging in will automatically restore your profile, points, and game history.')}</p>
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-400 mb-1.5">{t('ইমেইল (Email)', 'Email')}</label>
-              <input
-                type="email"
-                value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)}
-                placeholder="example@email.com"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold focus:outline-none focus:border-indigo-500"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-400 mb-1.5">{t('পাসওয়ার্ড (Password)', 'Password')}</label>
-              <div className="relative">
-                <input
-                  type={showLoginPassword ? 'text' : 'password'}
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 pr-16 text-white font-bold focus:outline-none focus:border-indigo-500"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowLoginPassword(prev => !prev)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-indigo-400"
-                >
-                  {showLoginPassword ? t('লুকান', 'Hide') : t('দেখুন', 'Show')}
-                </button>
-              </div>
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={handleForgotPassword}
-                className="text-xs font-bold text-amber-400 hover:text-amber-300 underline"
-              >
-                {t('পাসওয়ার্ড ভুলে গেছেন? রিসেট করুন', 'Forgot Password? Reset')}
-              </button>
-            </div>
-            <button type="submit" className="w-full py-3.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-black text-sm">
-              {t('লগইন করুন', 'Login')}
-            </button>
-          </form>
-        ) : (
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8">
-            <h2 className="text-xl font-black text-white mb-2">{t('প্রোফাইল সেটিংস', 'Profile Settings')}</h2>
-            <p className="text-xs text-slate-400 mb-6">
-              {t('একটি ফোন/IP ও একটি ইমেইলে একটি মাত্র অ্যাকাউন্ট তৈরি হবে। একই ইমেইলে দ্বিতীয় অ্যাকাউন্ট চেষ্টা করলে অ্যালার্ট আসবে।', 'Only one account is allowed per phone/IP and email.')}
-            </p>
-            <form onSubmit={handleProfileSave} className="space-y-6">
-              <div className="flex flex-col items-center gap-4">
-                <img
-                  src={editAvatar || userData?.avatar || makePresetAvatar(AVATAR_PRESETS[0])}
-                  alt="Profile"
-                  className="w-24 h-24 rounded-2xl object-cover border-2 border-emerald-500 bg-slate-800"
-                />
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {AVATAR_PRESETS.map((preset) => {
-                    const dataUrl = makePresetAvatar(preset);
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => setEditAvatar(dataUrl)}
-                        className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5"
-                      >
-                        <span>{preset.symbol}</span>
-                        <span>{preset.label}</span>
-                      </button>
-                    );
-                  })}
-                  <label className="cursor-pointer px-4 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-bold text-emerald-300 border border-emerald-500/30">
-                    {t('ছবি আপলোড', 'Upload Photo')}
-                    <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
-                  </label>
-                </div>
-              </div>
-        
-              <div>
-                <label className="block text-xs font-bold text-slate-400 mb-1.5">{t('দেশ (Country)', 'Country')}</label>
-                <select
-                  value={editCountry}
-                  onChange={(e) => setEditCountry(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold focus:outline-none focus:border-emerald-500"
-                  required
-                >
-                  <option value="">{t('দেশ নির্বাচন করুন', 'Select Country')}</option>
-                  {COUNTRY_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
-              </div>
-        
-              <div>
-                <label className="block text-xs font-bold text-slate-400 mb-1.5">{t('ইউজারনেম (Username)', 'Username')}</label>
-                <input
-                  type="text"
-                  value={editUsername}
-                  onChange={(e) => setEditUsername(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold"
-                  required
-                />
-              </div>
-        
-              <div>
-                <label className="block text-xs font-bold text-slate-400 mb-1.5">{t('ইমেইল (Email)', 'Email')}</label>
-                <input
-                  type="email"
-                  value={editEmail}
-                  onChange={(e) => setEditEmail(e.target.value)}
-                  placeholder="example@email.com"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold focus:outline-none focus:border-emerald-500"
-                  required
-                />
-              </div>
-        
-              <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-4 space-y-2">
-                <p className="text-sm font-bold text-white">{t('ইমেইল ভেরিফিকেশন', 'Email Verification')}</p>
-                <p className="text-xs text-slate-400">{t('প্রোফাইল সেভ করলে Firebase আপনার ইমেইলে একটি verification link পাঠাবে। লিংকে ক্লিক করার পর নিচের বাটনে চাপ দিন।', 'Saving your profile sends a verification link to your email. Click the button below after verifying.')}</p>
-                <p className={`text-xs font-bold ${userData?.emailVerified ? 'text-emerald-400' : 'text-amber-300'}`}>
-                  {userData?.emailVerified ? t('✓ ইমেইল ভেরিফাইড', '✓ Email verified') : t('● ইমেইল ভেরিফিকেশন পেন্ডিং', '● Email verification pending')}
-                </p>
-                <button type="button" onClick={handleCheckEmailVerification} className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold">
-                  {t('ভেরিফিকেশন স্ট্যাটাস চেক করুন', 'Check Verification Status')}
-                </button>
-              </div>
-        
-              <div>
-                <label className="block text-xs font-bold text-slate-400 mb-1.5">
-                  {t('পাসওয়ার্ড (Password)', 'Password')}
-                </label>
-                <div className="relative">
-                  <input
-                    type={showProfilePassword ? 'text' : 'password'}
-                    value={editPassword}
-                    onChange={(e) => setEditPassword(e.target.value)}
-                    placeholder={t('নতুন ইমেইল অ্যাকাউন্টের জন্য কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন', 'Enter at least 6 characters for a new email account')}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 pr-16 text-white font-bold focus:outline-none focus:border-emerald-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowProfilePassword(prev => !prev)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-400 hover:text-emerald-300"
-                  >
-                    {showProfilePassword ? t('লুকান', 'Hide') : t('দেখুন', 'Show')}
-                  </button>
-                </div>
-              </div>
-        
-              <button type="submit" className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm">
-                {t('প্রোফাইল সেভ করুন', 'Save Profile')}
-              </button>
-            </form>
-          </div>
-        )}
-        
-        <form onSubmit={handleConnectByIdOrName} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-3">
-          <h3 className="text-sm font-black text-white">{t('বিদ্যমান ডাটাবেজ ইউজারনেম বা UID কানেক্ট করুন', 'Connect Existing Database Username or UID')}</h3>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={connectInput}
-              onChange={(e) => setConnectInput(e.target.value)}
-              placeholder={t('Username অথবা Firebase UID লিখুন', 'Enter Username or Firebase UID')}
-              className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white"
-            />
-            <button
-              type="submit"
-              className="px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-bold text-xs shrink-0"
-            >
-              {t('কানেক্ট', 'Connect')}
-            </button>
-          </div>
-        </form>
-                      </div>
-                    )}
-        
-                    {activeTab === 'admin' && isAdminUnlocked && (
-                      <div className="space-y-8">
-        <div className="bg-slate-900 border border-indigo-500/30 rounded-3xl p-6 flex items-center justify-between">
-          <div>
-            <h2 className="text-2xl font-black text-white">{t('রিওয়াইন (Rewine) এডমিন কন্ট্রোল প্যানেল', 'Rewine Admin Control Panel')}</h2>
-            <p className="text-xs text-slate-400 mt-1">{t('রিকোয়েস্ট অ্যাপ্রুভ/রিজেক্ট এবং ডাটাবেজ পয়েন্ট কন্ট্রোল', 'Approve/Reject requests and manage database points')}</p>
-          </div>
-          <button
-            onClick={() => {
-              setIsAdminUnlocked(false);
-              setActiveTab('lobby');
-              window.history.replaceState(null, '', window.location.pathname);
-            }}
-            className="px-4 py-2 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold"
-          >
-            {t('লক করুন', 'Lock')}
-          </button>
-        </div>
-        
-        <div className="bg-slate-900 border border-cyan-500/30 rounded-3xl p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div>
-              <h3 className="text-lg font-black text-white">{t('দৈনিক ভিজিটর রিপোর্ট', 'Daily Visitor Report')}</h3>
-              <p className="text-xs text-slate-400 mt-1">{t('প্রতিদিনের ইউনিক ভিজিটর ও মোট পেজ ভিজিট', 'Unique visitors and total page visits per day')}</p>
-            </div>
-            <div className="flex gap-3">
-              <div className="rounded-xl bg-slate-950 border border-slate-800 px-4 py-3">
-                <p className="text-[10px] text-slate-400">{t('আজকের ভিজিটর', "Today's visitors")}</p>
-                <p className="text-2xl font-black text-cyan-300">{dailyVisitorStats.find(x => x.date === new Date().toLocaleDateString('en-CA'))?.uniqueVisitors ?? dailyVisitorStats.find(x => x.id === (() => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })())?.uniqueVisitors ?? 0}</p>
-              </div>
-              <div className="rounded-xl bg-slate-950 border border-slate-800 px-4 py-3">
-                <p className="text-[10px] text-slate-400">{t('আজকের পেজ ভিজিট', "Today's page views")}</p>
-                <p className="text-2xl font-black text-emerald-300">{dailyVisitorStats.find(x => x.id === (() => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })())?.pageViews ?? 0}</p>
-              </div>
-            </div>
-          </div>
-          <div className="space-y-2 max-h-80 overflow-y-auto">
-            {dailyVisitorStats.length ? dailyVisitorStats.slice(0, 30).map(day => (
-              <div key={day.id} className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3">
-                <span className="text-sm font-bold text-slate-200">{day.date || day.id}</span>
-                <div className="flex gap-4 text-xs">
-                  <span className="text-cyan-300">{t('ভিজিটর:', 'Visitors:')} <b>{day.uniqueVisitors || 0}</b></span>
-                  <span className="text-emerald-300">{t('পেজ ভিজিট:', 'Page views:')} <b>{day.pageViews || 0}</b></span>
-                </div>
-              </div>
-            )) : <p className="text-sm text-slate-500">{t('এখনো কোনো ভিজিটর ডাটা নেই।', 'No visitor data yet.')}</p>}
-          </div>
-        </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
-          <h3 className="text-lg font-bold text-white mb-4">{t('ইউজার পেমেন্ট ও উইথড্র রিকোয়েস্টসমূহ', 'User Payment & Withdraw Requests')}</h3>
-          <p className="text-xs text-amber-300 mb-3">
-            {t('পেন্ডিং অ্যাড:', 'Pending add:')} {allTransactions.filter(x => x.status === 'pending' && x.type === 'add').length} | {t('পেন্ডিং উইথড্র:', 'Pending withdraw:')} {allTransactions.filter(x => x.status === 'pending' && x.type === 'withdraw').length}
-          </p>
-          <div className="space-y-3">
-            {[...allTransactions].sort((a, b) => (b.status === 'pending') - (a.status === 'pending')).map((tx) => (
-              <div key={tx.docId || tx.id} className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-950 border border-slate-800 p-4 rounded-2xl">
-                <div>
-                  <p className="font-bold text-sm text-white">
-                    {tx.username} — <span className="text-emerald-400">{tx.amount} PTS</span> (
-                    <span className={tx.type === 'add' ? 'text-emerald-400' : 'text-amber-400'}>
-                      {tx.type === 'add' ? t('অ্যাড', 'ADD') : t('উইথড্র', 'WITHDRAW')}
-                    </span>
-                    )
-                  </p>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {tx.type === 'withdraw' && `${t('ফি (১৮%):', 'Fee (18%):')} ${tx.serviceFeePoints ?? Number(((tx.amount * 18) / 100).toFixed(2))} PTS • ${t('নেট BDT:', 'Net BDT:')} ${tx.netBdtAmount ?? Number((tx.amount * 0.82).toFixed(2))} BDT • `}
-                    {t('মাধ্যম:', 'Method:')} {tx.method} • {t('নম্বর:', 'Number:')} {tx.accountNumber} {tx.trxId !== 'N/A' && `• TrxID: ${tx.trxId}`}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    🕒 {formatTxDateTime(tx.createdAtMs)}
-                  </p>
-                </div>
-                {tx.status === 'pending' ? (
+          {showAdminPinModal && (
+            <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+              <div className="bg-slate-900 border border-emerald-500/30 rounded-3xl p-7 max-w-sm w-full shadow-2xl">
+                <h3 className="text-xl font-black text-white">{t('অ্যাডমিন কনসোল অ্যাক্সেস', 'Admin Console Access')}</h3>
+                <form onSubmit={handleAdminPinSubmit} className="space-y-4 mt-4">
+                  <input type="password" value={adminPinInput} onChange={(e) => setAdminPinInput(e.target.value)} placeholder="••••" autoFocus className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-center text-xl tracking-[0.5em] font-black text-emerald-400" />
                   <div className="flex gap-2">
-                    <button
-                      onClick={() => handleAdminTxAction(tx, 'approved')}
-                      className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs"
-                    >
-                      Approve
+                    <button type="button" onClick={() => { setShowAdminPinModal(false); setAdminPinInput(''); }} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-sm">{t('বাতিল', 'Cancel')}</button>
+                    <button type="submit" className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-sm">{t('প্রবেশ করুন', 'Enter')}</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          <header className="sticky top-0 z-40 bg-slate-950/90 backdrop-blur-xl border-b border-slate-800/80">
+            <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
+              <div onClick={() => setActiveTab('lobby')} className="flex items-center gap-3 cursor-pointer select-none shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#739552] to-emerald-600 flex items-center justify-center shadow-lg">
+                  <ChessPieceSVG piece="wK" className="w-7 h-7" />
+                </div>
+                <div>
+                  <h1 onClick={handleLogoSecretClick} className="text-xl font-black tracking-wider text-white">REWINE</h1>
+                  <p className="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold">{t('রিওয়াইন দাবা এরিনা', 'Rewine Chess Arena')}</p>
+                </div>
+              </div>
+
+              <nav className="hidden md:flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
+                {[
+                  { id: 'lobby', label: t('হোম ও বোর্ড', 'Home & Board') },
+                  { id: 'wallet', label: t('ওয়ালেট', 'Wallet') },
+                  { id: 'history', label: t('গেম হিস্টরি', 'History') },
+                  { id: 'profile', label: t('প্রোফাইল', 'Profile') },
+                  ...(isAdminUnlocked ? [{ id: 'admin', label: t('এডমিন প্যানেল', 'Admin Panel') }] : [])
+                ].map((item) => (
+                  <button key={item.id} onClick={() => setActiveTab(item.id)} className={`px-4 py-2 rounded-lg text-sm font-bold ${activeTab === item.id ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'}`}>
+                    {item.label}
+                  </button>
+                ))}
+              </nav>
+
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={toggleLanguage} className="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black">
+                  {language === 'bn' ? 'English' : 'বাংলা'}
+                </button>
+                <div onClick={() => setActiveTab('wallet')} className="cursor-pointer px-3 py-1.5 rounded-xl border bg-slate-900 border-emerald-500/30 text-emerald-300 text-xs font-black tabular-nums">
+                  {activeBalance} {accountMode === 'demo' ? 'DEMO' : 'PTS'}
+                </div>
+                <button onClick={() => setActiveTab('profile')} className="flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-xl bg-slate-900 border border-slate-700">
+                  <img src={headerAvatar} alt="Profile" className="w-7 h-7 rounded-lg object-cover bg-slate-800" />
+                  <span className="hidden lg:inline text-xs font-bold text-slate-200 max-w-[90px] truncate">{userData?.username || t('প্রোফাইল', 'Profile')}</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main className="max-w-7xl mx-auto px-4 py-6">
+            {activeTab === 'lobby' && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                <div className="lg:col-span-7 bg-gradient-to-br from-slate-900 via-[#0d1812] to-slate-950 border border-[#739552]/40 rounded-3xl p-5 sm:p-6 shadow-2xl">
+                  <div className="flex items-center justify-between gap-2 mb-4">
+                    <h2 className="text-xl sm:text-2xl font-black text-white">{t('হোম পেজেই খেলুন বা পয়েন্ট দিয়ে খেলুন', 'Play right on the home page with points')}</h2>
+                    <button onClick={resetHomeBoard} className="px-3 py-2 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 border border-slate-700">
+                      ↺ {t('বোর্ড রিসেট', 'Reset Board')}
                     </button>
-                    <button
-                      onClick={() => handleAdminTxAction(tx, 'rejected')}
-                      className="px-4 py-2 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold text-xs"
-                    >
-                      Reject
-                    </button>
+                  </div>
+                  <div className="mb-3 px-4 py-2 rounded-xl bg-slate-950/90 border border-[#739552]/30 flex items-center justify-between text-xs">
+                    <span className="font-bold text-emerald-300">{getHomeStatusText(homeStatusKey)}</span>
+                    <span className="text-slate-400">{t('১ পয়েন্ট = ১ BDT', '1 Point = 1 BDT')}</span>
+                  </div>
+                  <div className="aspect-square w-full max-w-[490px] mx-auto rounded-2xl overflow-hidden border-4 border-[#4b6334] grid grid-cols-8 grid-rows-8">
+                    {homeBoard.map((row, r) =>
+                      row.map((piece, c) => {
+                        const isLight = (r + c) % 2 === 0;
+                        const isSelected = homeSelected && homeSelected[0] === r && homeSelected[1] === c;
+                        const isValidTarget = homeValidMoves.some(([vr, vc]) => vr === r && vc === c);
+                        return (
+                          <div key={`${r}-${c}`} onClick={() => handleHomeSquareClick(r, c)} className={`relative flex items-center justify-center cursor-pointer select-none ${isLight ? 'bg-[#ebecd0]' : 'bg-[#739552]'} ${isSelected ? '!bg-yellow-300/90 ring-inset ring-4 ring-amber-500' : ''}`}>
+                            {isValidTarget && <div className="absolute z-10 rounded-full w-3.5 h-3.5 bg-slate-900/35" />}
+                            <ChessPieceSVG piece={piece} className="w-[88%] h-[88%] z-20" />
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 space-y-6">
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl">
+                    <div className="flex items-center justify-between mb-3">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{t('অ্যাকাউন্ট মোড', 'Account Mode')}</span>
+                      <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[11px] font-bold">
+                        ● {onlineCount} {t('অনলাইন', 'Online')}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button onClick={() => setAccountMode('real')} className={`p-3.5 rounded-2xl border text-left ${accountMode === 'real' ? 'bg-emerald-500/15 border-emerald-500' : 'bg-slate-950 border-slate-800'}`}>
+                        <span className="text-xs font-black text-emerald-400 block">{t('অরিজিনাল অ্যাকাউন্ট', 'Real Account')}</span>
+                        <p className="text-xl font-black text-white mt-0.5">{userData?.points ?? 0} PTS</p>
+                      </button>
+                      <button onClick={() => setAccountMode('demo')} className={`p-3.5 rounded-2xl border text-left ${accountMode === 'demo' ? 'bg-amber-500/15 border-amber-400' : 'bg-slate-950 border-slate-800'}`}>
+                        <span className="text-xs font-black text-amber-400 block">{t('ডেমো অ্যাকাউন্ট', 'Demo Account')}</span>
+                        <p className="text-xl font-black text-white mt-0.5">{demoPoints} PTS</p>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
+                    <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4">
+                      <div className="flex items-center justify-between mb-3">
+                        <button onClick={() => setWager(prev => Math.max(1, prev - 5))} disabled={isSearching} className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700 text-xl font-black text-white">-</button>
+                        <div className="text-center">
+                          <input type="number" min="1" value={wager || ''} disabled={isSearching} onChange={(e) => setWager(Math.max(0, Math.floor(Number(e.target.value) || 0)))} className="w-32 mx-auto block bg-slate-900 border border-emerald-500/40 rounded-xl text-center text-3xl font-black text-emerald-400 py-1" />
+                          <span className="text-xs font-bold text-slate-500">{t(`পয়েন্ট (= ${wager} BDT)`, `Points (= ${wager} BDT)`)}</span>
+                        </div>
+                        <button onClick={() => setWager(prev => prev + 5)} disabled={isSearching} className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700 text-xl font-black text-white">+</button>
+                      </div>
+                    </div>
+
+                    {!isSearching ? (
+                      <div className="space-y-3">
+                        <button onClick={startMatchmaking} className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#739552] to-emerald-500 text-slate-950 font-black text-base">
+                          {accountMode === 'demo' ? t('ডেমো ম্যাচ শুরু করুন', 'Start Demo Match') : t('অটো ম্যাচ খুঁজুন (Online)', 'Find Match (Online)')}
+                        </button>
+                        <button onClick={() => startInstantBotMatch(accountMode === 'demo')} className="w-full py-3 rounded-2xl bg-slate-800 text-slate-200 font-bold text-sm border border-slate-700">
+                          {t('তাৎক্ষণিক খেলুন (AI গ্র্যান্ডমাস্টার)', 'Play Instantly (AI Grandmaster)')}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="bg-emerald-950/40 border border-emerald-500/30 rounded-2xl p-4 text-center space-y-3">
+                        <p className="text-emerald-400 font-bold text-sm">{t(`প্রতিপক্ষ খোঁজা হচ্ছে... (${searchTimer}s)`, `Searching for opponent... (${searchTimer}s)`)}</p>
+                        <button onClick={cancelMatchmaking} className="px-4 py-2 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold text-xs">{t('বাতিল', 'Cancel')}</button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'game' && (
+              <div className="max-w-4xl mx-auto">
+                {!currentMatch ? (
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-12 text-center space-y-4">
+                    <h3 className="text-xl font-bold text-white">{t('বর্তমানে কোনো ম্যাচ চলছে না', 'No active match right now')}</h3>
+                    <button onClick={() => setActiveTab('lobby')} className="px-6 py-3 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">{t('হোম বোর্ডে ফিরে যান', 'Back to Home Board')}</button>
                   </div>
                 ) : (
-                  <span className="text-xs font-black uppercase text-slate-400">{tx.status}</span>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-        
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
-            <h3 className="text-lg font-bold text-white">{t(`ডাটাবেজ ইউজার পয়েন্ট কন্ট্রোল (${allUsers.length} জন)`, `Database User Control (${allUsers.length} users)`)}</h3>
-            <input
-              type="text"
-              placeholder={t('Email / Username / Country / UID খুঁজুন...', 'Search Email / Username / Country / UID...')}
-              value={adminSearch}
-              onChange={(e) => setAdminSearch(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white"
-            />
-          </div>
-          <div className="space-y-3">
-            {allUsers
-              .filter(u => [u.username, u.email, u.country, u.uid].some(value => String(value || '').toLowerCase().includes(adminSearch.toLowerCase())))
-              .map((u) => (
-                <div key={u.docId || u.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950 border border-slate-800 p-4 rounded-2xl">
-                  <div>
-                    <p className="font-bold text-sm text-white">{u.username}</p>
-                    <p className="text-xs text-slate-400 break-all">Email: {u.email || 'Not set'} • Country: {u.country || 'Not set'}</p>
-                    <p className="text-[10px] text-slate-500 break-all">UID: {u.uid || u.id}</p>
-                    <p className="text-xs text-slate-400">{t('পয়েন্ট:', 'Points:')} <span className="text-emerald-400 font-bold">{u.points} PTS</span></p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="number"
-                      placeholder={t('পরিমাণ', 'Amount')}
-                      value={editingPoints[u.docId || u.id] ?? ''}
-                      onChange={(e) => setEditingPoints({ ...editingPoints, [u.docId || u.id]: e.target.value })}
-                      className="w-28 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-bold"
-                    />
-                    {[['add', t('+ বাড়ান', '+ Add'), 'bg-emerald-600'], ['sub', t('− কমান', '− Remove'), 'bg-rose-600'], ['set', t('সেট', 'Set'), 'bg-indigo-500']].map(([mode, label, color]) => (
-                      <button key={mode} onClick={() => handleAdminPoints(u.docId || u.id, mode)} className={`px-3 py-2 rounded-xl text-white font-bold text-xs ${color}`}>
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-          </div>
-        </div>
-                      </div>
-                    )}
-                  </main>
-                </div>
-              );
-            }
-        
-            ReactDOM.createRoot(document.getElementById('root')).render(<RewineApp />);
-          </script>
-        </body>
-        </html>ry / UID...')}
-                      value={adminSearch}
-                      onChange={(e) => setAdminSearch(e.target.value)}
-                      className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white"
-                    />
-                  </div>
-                  <div className="space-y-3">
-                    {allUsers
-                      .filter(u => [u.username, u.email, u.country, u.uid].some(value => String(value || '').toLowerCase().includes(adminSearch.toLowerCase())))
-                      .map((u) => (
-                        <div key={u.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950 border border-slate-800 p-4 rounded-2xl">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    <div className="lg:col-span-8 flex flex-col items-center">
+                      <div className="w-full max-w-[520px] flex items-center justify-between bg-slate-900 border border-slate-800 px-4 py-3 rounded-2xl mb-3">
+                        <div className="flex items-center gap-3">
+                          <img src={currentMatch.black.avatar} alt="Opponent" className="w-10 h-10 rounded-xl bg-slate-800" />
                           <div>
-                            <p className="font-bold text-sm text-white">{u.username}</p>
-                            <p className="text-xs text-slate-400 break-all">Email: {u.email || 'Not set'} • Country: {u.country || 'Not set'}</p>
-                            <p className="text-[10px] text-slate-500 break-all">UID: {u.uid || u.id}</p>
-                            <p className="text-xs text-slate-400">{t('পয়েন্ট:', 'Points:')} <span className="text-emerald-400 font-bold">{u.points} PTS</span></p>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <input
-                              type="number"
-                              placeholder={t('পরিমাণ', 'Amount')}
-                              value={editingPoints[u.id] ?? ''}
-                              onChange={(e) => setEditingPoints({ ...editingPoints, [u.id]: e.target.value })}
-                              className="w-28 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-bold"
-                            />
-                            {[['add', t('+ বাড়ান', '+ Add'), 'bg-emerald-600'], ['sub', t('− কমান', '− Remove'), 'bg-rose-600'], ['set', t('সেট', 'Set'), 'bg-indigo-500']].map(([mode, label, color]) => (
-                              <button key={mode} onClick={() => handleAdminPoints(u.id, mode)} className={`px-3 py-2 rounded-xl text-white font-bold text-xs ${color}`}>
-                                {label}
-                              </button>
-                            ))}
+                            <p className="font-bold text-sm text-white">{currentMatch.black.username}</p>
+                            <p className="text-xs text-slate-400">{t('পয়েন্ট:', 'Points:')} {currentMatch.wager} PTS</p>
                           </div>
                         </div>
-                      ))}
+                        <div className={`px-3 py-1.5 rounded-xl font-mono font-black text-base ${currentMatch.turn === 'b' ? 'bg-amber-400 text-slate-950' : 'bg-slate-950 text-slate-400'}`}>
+                          {formatTime(blackTime)}
+                        </div>
+                      </div>
+
+                      <div className="aspect-square w-full max-w-[520px] rounded-2xl overflow-hidden border-4 border-[#4b6334] grid grid-cols-8 grid-rows-8">
+                        {currentMatch.board.map((row, r) =>
+                          row.map((piece, c) => {
+                            const isLight = (r + c) % 2 === 0;
+                            const isSelected = selectedSquare && selectedSquare[0] === r && selectedSquare[1] === c;
+                            const isValidTarget = validMoves.some(([vr, vc]) => vr === r && vc === c);
+                            return (
+                              <div key={`${r}-${c}`} onClick={() => handleSquareClick(r, c)} className={`relative flex items-center justify-center cursor-pointer select-none ${isLight ? 'bg-[#ebecd0]' : 'bg-[#739552]'} ${isSelected ? '!bg-yellow-300/90 ring-inset ring-4 ring-amber-500' : ''}`}>
+                                {isValidTarget && <div className="absolute z-10 rounded-full w-4 h-4 bg-slate-900/35" />}
+                                <ChessPieceSVG piece={piece} className="w-[90%] h-[90%] z-20" />
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <div className="w-full max-w-[520px] flex items-center justify-between bg-slate-900 border border-emerald-500/30 px-4 py-3 rounded-2xl mt-3">
+                        <div className="flex items-center gap-3">
+                          <img src={currentMatch.white.avatar} alt="You" className="w-10 h-10 rounded-xl bg-slate-800" />
+                          <div>
+                            <p className="font-bold text-sm text-white">{currentMatch.white.username}</p>
+                            <p className="text-xs text-emerald-400">{currentMatch.turn === 'w' ? t('আপনার চাল দিন...', 'Your turn...') : t('প্রতিপক্ষের চালের অপেক্ষা...', 'Waiting for opponent...')}</p>
+                          </div>
+                        </div>
+                        <div className={`px-3 py-1.5 rounded-xl font-mono font-black text-base ${currentMatch.turn === 'w' ? 'bg-emerald-400 text-slate-950' : 'bg-slate-950 text-slate-400'}`}>
+                          {formatTime(whiteTime)}
+                        </div>
+                      </div>
+
+                      {/* Live Match Chat Box directly below the board */}
+                      <div className="w-full max-w-[520px] mt-4 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-sm font-black text-white">
+                            💬 {t('ম্যাচ চ্যাট', 'Match Chat')} — {currentMatch.black.username}
+                          </h3>
+                          <span className="text-[11px] text-emerald-400 font-bold">
+                            {currentMatch.isBot ? t('লোকাল চ্যাট', 'Local Chat') : t('লাইভ PvP', 'Live PvP')}
+                          </span>
+                        </div>
+
+                        <div className="h-44 overflow-y-auto rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2">
+                          {chatMessages.length === 0 ? (
+                            <p className="text-xs text-slate-500 text-center py-12">
+                              {t('প্রতিপক্ষের সাথে কথা বলুন — নিচে মেসেজ লিখুন।', 'Chat with your opponent — type a message below.')}
+                            </p>
+                          ) : (
+                            chatMessages.map((msg) => {
+                              const isMine = msg.senderUid === (user?.uid || currentMatch.white?.uid);
+                              return (
+                                <div key={msg.id} className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+                                  <span className="text-[10px] text-slate-400 mb-0.5">{msg.senderName}</span>
+                                  <div className={`max-w-[80%] px-3 py-2 rounded-xl text-xs font-medium break-words ${
+                                    isMine ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-800 text-slate-100'
+                                  }`}>
+                                    {msg.text}
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
+                          <div ref={chatEndRef} />
+                        </div>
+
+                        <form onSubmit={handleSendChat} className="flex gap-2">
+                          <input
+                            type="text"
+                            value={chatInput}
+                            onChange={(e) => setChatInput(e.target.value)}
+                            placeholder={t('মেসেজ লিখুন...', 'Type a message...')}
+                            maxLength={300}
+                            className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                          />
+                          <button type="submit" className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shrink-0">
+                            {t('পাঠান', 'Send')}
+                          </button>
+                        </form>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-5">
+                      <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4 text-center">
+                        <p className="text-xs uppercase font-bold text-slate-300">{t('মোট প্রাইজ পুল', 'Total Prize Pool')}</p>
+                        <p className="text-3xl font-black text-emerald-400 mt-1">{currentMatch.wager * 2} PTS</p>
+                      </div>
+                      {currentMatch.status === 'active' ? (
+                        <button onClick={handleResign} className="w-full py-3 rounded-xl bg-rose-500/10 text-rose-400 border border-rose-500/30 font-bold text-sm">
+                          {t('হার মানুন (Resign)', 'Resign')}
+                        </button>
+                      ) : (
+                        <button onClick={() => setActiveTab('lobby')} className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">
+                          {t('হোম বোর্ডে ফিরুন', 'Return to Lobby')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {gameResultModal && (
+                  <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+                    <div className="bg-slate-900 border border-slate-700 rounded-3xl p-8 max-w-md w-full text-center space-y-5 shadow-2xl">
+                      <h3 className="text-2xl font-black text-white">
+                        {gameResultModal.isDraw ? t('ম্যাচ ড্র হয়েছে!', 'Match Drawn!') : gameResultModal.didIWin ? t('অভিনন্দন! আপনি জিতেছেন', 'Congratulations! You Won') : t('আপনি হেরে গেছেন', 'You Lost')}
+                      </h3>
+                      <p className="text-sm text-slate-400">{gameResultModal.reason}</p>
+                      <div className="grid grid-cols-2 gap-3">
+                        <button onClick={() => { setGameResultModal(null); setCurrentMatch(null); setActiveTab('lobby'); }} className="py-3.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-sm">
+                          {t('নতুন খেলা', 'New Game')}
+                        </button>
+                        <button onClick={requestRematch} className="py-3.5 rounded-xl bg-slate-200 text-slate-950 font-black text-sm">
+                          {t('পুনরায় খেলুন', 'Rematch')}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {rematchPrompt && currentMatch && (
+              <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+                <div className="w-full max-w-sm rounded-3xl border border-slate-400/40 bg-slate-900 p-7 text-center space-y-4">
+                  <h3 className="text-xl font-black text-white">{t('পুনরায় খেলার অনুরোধ!', 'Rematch Request!')}</h3>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button onClick={() => respondRematch(true)} className="py-3 rounded-xl bg-emerald-500 text-slate-950 font-black">{t('গ্রহণ করুন', 'Accept')}</button>
+                    <button onClick={() => respondRematch(false)} className="py-3 rounded-xl bg-rose-600 text-white font-black">{t('ডিক্লাইন', 'Decline')}</button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'wallet' && (
+              <div className="max-w-4xl mx-auto space-y-6">
+                <div className="bg-slate-900 border border-emerald-500/30 rounded-3xl p-6 flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-bold uppercase text-emerald-400">{t('অরিজিনাল ওয়ালেট ব্যালেন্স', 'Real Wallet Balance')}</p>
+                    <h2 className="text-4xl font-black text-white mt-1">{userData?.points ?? 0} PTS</h2>
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={() => setTxType('add')} className={`px-4 py-2.5 rounded-xl font-bold text-sm ${txType === 'add' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'}`}>{t('পয়েন্ট অ্যাড', 'Add Points')}</button>
+                    <button onClick={() => setTxType('withdraw')} className={`px-4 py-2.5 rounded-xl font-bold text-sm ${txType === 'withdraw' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300'}`}>{t('উইথড্র', 'Withdraw')}</button>
+                  </div>
+                </div>
+
+                {txType === 'add' && (
+                  <div className="bg-slate-900 border border-emerald-500/30 rounded-2xl p-4 flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-bold text-emerald-400">{paymentMethod}</p>
+                      <p className="text-base font-black text-white">{RECEIVER_NUMBERS[paymentMethod]}</p>
+                    </div>
+                    <button type="button" onClick={copyReceiverNumber} className="px-4 py-2 rounded-xl bg-emerald-500/20 text-emerald-300 text-xs font-bold">{t('কপি', 'Copy')}</button>
+                  </div>
+                )}
+
+                <form onSubmit={handleWalletSubmit} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <input type="number" min="1" value={txAmount} onChange={(e) => setTxAmount(Number(e.target.value))} className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold" required />
+                    <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold">
+                      <option value="bKash">bKash</option>
+                      <option value="Nagad">Nagad</option>
+                      <option value="Rocket">Rocket</option>
+                      <option value="Binance / RedotPay">Binance / RedotPay</option>
+                    </select>
+                    <input type="text" placeholder="01XXXXXXXXX" value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white" required />
+                    {txType === 'add' && (
+                      <input type="text" placeholder="TrxID" value={trxId} onChange={(e) => setTrxId(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white" required />
+                    )}
+                  </div>
+                  <button type="submit" className="px-6 py-3.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-sm">{t('রিকোয়েস্ট পাঠান', 'Submit Request')}</button>
+                </form>
+              </div>
+            )}
+
+            {activeTab === 'history' && (
+              <div className="max-w-4xl mx-auto bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-3">
+                <h2 className="text-xl font-black text-white">{t('গেম হিস্টরি', 'Game History')}</h2>
+                {matchHistory.map((m) => (
+                  <div key={m.docId || m.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 p-4 rounded-2xl">
+                    <span className="text-sm font-bold text-white">{m.whiteName} vs {m.blackName}</span>
+                    <span className="text-xs font-black text-emerald-400">{m.wager} PTS</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {activeTab === 'profile' && (
+              <div className="max-w-xl mx-auto space-y-6">
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-black text-white">{dbStatus === 'connected' ? 'Firestore Connected' : 'Local / Connecting'}</h3>
+                    <p className="text-xs text-slate-400 font-mono">{userData?.uid || user?.uid || 'Signed out'}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={handleManualDbConnect} className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs">{t('সিঙ্ক', 'Sync')}</button>
+                    {user && <button type="button" onClick={handleLogout} className="px-4 py-2 rounded-xl bg-rose-500/20 text-rose-300 font-black text-xs">{t('লগআউট', 'Logout')}</button>}
+                  </div>
+                </div>
+                <form onSubmit={handleProfileSave} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
+                  <input type="text" value={editUsername} onChange={(e) => setEditUsername(e.target.value)} placeholder="Username" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold" required />
+                  <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="Email" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold" required />
+                  <select value={editCountry} onChange={(e) => setEditCountry(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold" required>
+                    <option value="">Select Country</option>
+                    {COUNTRY_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                  </select>
+                  <input type="password" value={editPassword} onChange={(e) => setEditPassword(e.target.value)} placeholder="Password (6+ chars)" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white font-bold" />
+                  <button type="submit" className="w-full py-3.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-sm">{t('প্রোফাইল সেভ করুন', 'Save Profile')}</button>
+                </form>
+              </div>
+            )}
+
+            {activeTab === 'admin' && isAdminUnlocked && (
+              <div className="space-y-6">
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                  <input type="text" placeholder="Search..." value={adminSearch} onChange={(e) => setAdminSearch(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white mb-4" />
+                  <div className="space-y-3">
+                    {allUsers.filter(u => [u.username, u.email, u.country, u.uid].some(v => String(v || '').toLowerCase().includes(adminSearch.toLowerCase()))).map((u) => (
+                      <div key={u.docId || u.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 p-4 rounded-2xl">
+                        <div>
+                          <p className="font-bold text-sm text-white">{u.username}</p>
+                          <p className="text-xs text-slate-400">{u.points} PTS</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <input type="number" placeholder="Pts" value={editingPoints[u.docId || u.id] ?? ''} onChange={(e) => setEditingPoints({ ...editingPoints, [u.docId || u.id]: e.target.value })} className="w-24 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+                          <button onClick={() => handleAdminPoints(u.docId || u.id, 'add')} className="px-3 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs">+ Add</button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               </div>
